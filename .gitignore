@@ -1,0 +1,20 @@
+# Build output: CMakePresets sends it to out/, manual configurations usually to build/.
+out/
+build/
+
+# Editor and tool state. CMakeUserPresets.json is personal by design.
+.vs/
+.vscode/
+.idea/
+.cache/
+CMakeUserPresets.json
+*.user
+*.suo
+
+# Files set aside for manual deletion.
+_to_delete/
+
+# Claude files stay out of the repository.
+CLAUDE.md
+CLAUDE.local.md
+.claude/

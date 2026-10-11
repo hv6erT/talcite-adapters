@@ -1,0 +1,113 @@
+# 3.21: `PROJECT_IS_TOP_LEVEL` and the policies up to this version, including CMP0091, without which
+# CMAKE_MSVC_RUNTIME_LIBRARY below means nothing when the adapters build on their own.
+cmake_minimum_required(VERSION 3.21)
+
+project(talcite-adapters CXX)
+
+# A single-config generator (Make, Ninja) without a given build type builds with neither
+# optimization nor symbols, good for neither a release nor testing. The default is Release, but only
+# when the project builds on its own, because as a subdirectory it takes the type from whoever
+# includes it.
+get_property(multi GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+
+if(PROJECT_IS_TOP_LEVEL AND NOT multi AND NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+if(WIN32)
+  add_compile_definitions(NOMINMAX)
+endif()
+
+# A COFF object file holds at most 65,279 sections, and a large translation unit full of templates
+# (a test file with many trials, the matching code) goes past that in a Debug build: MSVC stops with
+# C1128, MinGW's assembler with "too many sections". /bigobj and -mbig-obj lift the limit; the
+# object files only grow a little.
+if(MSVC)
+  add_compile_options(/utf-8 /bigobj)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+elseif(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  add_compile_options(-Wa,-mbig-obj)
+endif()
+
+# Adapters to third-party libraries, each with its own target and its own option. talcite contains
+# no third-party code, not even next to itself: it provides the seam (`Provider`, `Seam`, `Codec`,
+# `TlsProvider`), and what lies behind the seam lives here. A program includes this project the
+# same way as talcite, through a sibling directory (`TALCITE_ADAPTERS_DIR`), and takes the targets
+# it uses.
+#
+# talcite comes in as a subdirectory, unless someone has already added it (twa adds it first); then
+# the `talcite` target already exists and is taken as it is.
+set(TALCITE_DIR "${PROJECT_SOURCE_DIR}/../talcite" CACHE PATH "Directory of the talcite library")
+
+if(NOT EXISTS "${TALCITE_DIR}/CMakeLists.txt")
+  message(FATAL_ERROR "Cannot find the talcite library in \"${TALCITE_DIR}\". "
+                      "Give its directory with -DTALCITE_DIR=...")
+endif()
+
+if(NOT TARGET talcite)
+  set(TALCITE_DEMOS OFF CACHE BOOL "" FORCE)
+  set(TALCITE_TESTS OFF CACHE BOOL "" FORCE)
+
+  add_subdirectory("${TALCITE_DIR}" talcite)
+endif()
+
+option(ADAPTERS_OPENSSL "Build the TLS adapter for OpenSSL" OFF)
+option(ADAPTERS_SCHANNEL "Build the TLS adapter for Schannel (Windows only)" OFF)
+option(ADAPTERS_CNG "Build the cipher adapter for CNG (Windows only)" OFF)
+option(ADAPTERS_PUGIXML "Build the XML adapter for pugixml" OFF)
+option(ADAPTERS_NLOHMANN "Build the JSON adapter for nlohmann/json" OFF)
+option(ADAPTERS_GIF "Build our own GIF decoder as an image adapter" OFF)
+option(ADAPTERS_STB "Build the image adapter for stb_image" OFF)
+option(ADAPTERS_TAGS "Build our own parser of embedded metadata (ID3, APE, Vorbis, MP4)" OFF)
+option(ADAPTERS_TESTS "Build the adapter tests" OFF)
+
+# The check programs (`talcite-*-check`) are for whoever works on the adapters themselves. A
+# program that includes this project gets only the libraries; the check programs build only when
+# explicitly asked for (`make talcite-stb-check`).
+option(ADAPTERS_CHECKS "Build the adapter check programs" ${PROJECT_IS_TOP_LEVEL})
+
+if(ADAPTERS_CHECKS)
+  set(ADAPTERS_CHECK_SCOPE "")
+else()
+  set(ADAPTERS_CHECK_SCOPE EXCLUDE_FROM_ALL)
+endif()
+
+if(ADAPTERS_OPENSSL)
+  add_subdirectory(openssl)
+endif()
+
+if(ADAPTERS_SCHANNEL)
+  add_subdirectory(schannel)
+endif()
+
+if(ADAPTERS_CNG)
+  add_subdirectory(cng)
+endif()
+
+if(ADAPTERS_PUGIXML)
+  add_subdirectory(pugixml)
+endif()
+
+if(ADAPTERS_NLOHMANN)
+  add_subdirectory(nlohmann)
+endif()
+
+if(ADAPTERS_GIF)
+  add_subdirectory(gif)
+endif()
+
+if(ADAPTERS_STB)
+  add_subdirectory(stb)
+endif()
+
+if(ADAPTERS_TAGS)
+  add_subdirectory(tags)
+endif()
+
+if(ADAPTERS_TESTS)
+  enable_testing()
+  add_subdirectory(test)
+endif()
