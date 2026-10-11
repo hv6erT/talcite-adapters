@@ -21,6 +21,7 @@ nothing it does not use.
 | `ADAPTERS_STB` | `talcite-stb` | `stb::provider()` | PNG, JPEG, BMP and GIF images (`ImageProvider`) | any |
 | `ADAPTERS_GIF` | `talcite-gif` | `gif::provider()` | GIF decoded frame by frame (`ImageProvider`) | any |
 | `ADAPTERS_TAGS` | `talcite-tags` | `tags::provider()` | embedded tags of audio files (`MetaProvider`) | any |
+| `ADAPTERS_MINIZ` | `talcite-miniz` | `miniz::provider()` | unpacking gzip and raw DEFLATE in pieces (`UnpackProvider`) | any |
 
 All functions are in the namespace `talcite::adapters`. Notes:
 
@@ -32,6 +33,9 @@ All functions are in the namespace `talcite::adapters`. Notes:
   and 8.1.
 - The image decoders refuse a picture larger than talcite's limit of 8,000,000 pixels before
   allocating anything.
+- The miniz adapter unpacks gzip (all members, with the CRC-32 and length checked) and raw DEFLATE
+  piece by piece, so a file of gigabytes needs one piece of memory; damage is refused, never
+  shortened. Only inflate is built from miniz.
 - The tags reader handles MP3 (ID3v1, ID3v2.2 to 2.4, APE), FLAC, Ogg Vorbis, Opus, FLAC in Ogg,
   MP4 and QuickTime (m4a, m4b, mp4, mov), WavPack, Monkey's Audio and Musepack. It only reads;
   WAV, AIFF, WMA, Matroska and raw AAC are not supported.
@@ -112,6 +116,8 @@ Bundled, each with its license file next to it:
 - nlohmann/json 3.12.0, Copyright (c) 2013-2025 Niels Lohmann, MIT (`nlohmann/third_party`).
 - stb_image 2.30, Sean Barrett, MIT or public domain; the license is at the end of
   `stb/third_party/stb_image.h`.
+- miniz 3.0.2, Copyright (c) 2013-2014 RAD Game Tools and Valve Software, Copyright (c) 2010-2014
+  Rich Geldreich and Tenacious Software LLC, MIT (`miniz/third_party`).
 
 Taken from the system: OpenSSL (Apache 2.0) and, on Windows, Schannel and CNG.
 

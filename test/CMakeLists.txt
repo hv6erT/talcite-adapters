@@ -17,6 +17,11 @@ if(ADAPTERS_TAGS)
   list(APPEND ADAPTERS_TEST_SOURCES tagging.cpp)
 endif()
 
+# Unpacking gzip and DEFLATE: the miniz adapter.
+if(ADAPTERS_MINIZ)
+  list(APPEND ADAPTERS_TEST_SOURCES unpacking.cpp)
+endif()
+
 # JSON against foreign text: the nlohmann adapter.
 if(ADAPTERS_NLOHMANN)
   list(APPEND ADAPTERS_TEST_SOURCES jsoning.cpp)
@@ -63,6 +68,10 @@ endif()
 
 if(ADAPTERS_PUGIXML)
   target_link_libraries(talcite-adapters-test PRIVATE talcite-pugixml)
+endif()
+
+if(ADAPTERS_MINIZ)
+  target_link_libraries(talcite-adapters-test PRIVATE talcite-miniz)
 endif()
 
 if(ADAPTERS_NLOHMANN)
