@@ -223,6 +223,11 @@ public:
         if (ssl_ != nullptr && ready()) (void)SSL_shutdown(ssl_);
     }
 
+    // Whether the other side has sent its close_notify alert.
+    [[nodiscard]] bool closed() const override {
+        return ssl_ != nullptr && (SSL_get_shutdown(ssl_) & SSL_RECEIVED_SHUTDOWN) != 0;
+    }
+
     // What went wrong in this session, or empty when nothing has.
     [[nodiscard]] std::string error() const override { return amiss_; }
 

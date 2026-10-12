@@ -211,3 +211,27 @@ TRIAL("OpenSSL: a server alert for no common ciphers or version") {
     same(alerted(std::byte{70}), net::TlsTrouble::Why::ciphers);
     same(alerted(std::byte{50}), net::TlsTrouble::Why::other);
 }
+
+// The end of an answer that runs until the connection closes is whole only when the other side
+// said so: `closed()` turns true once its close notice has been read, not before, and not on the
+// side that sent it.
+TRIAL("OpenSSL: the other side's close notice is seen once it has arrived") {
+    const Pair one = shook(identity_pem);
+
+    ought(one.client->ready());
+    ought(!one.client->closed());
+
+    one.server->close();
+
+    Bytes notice = one.server->pull();
+
+    ought(!notice.empty());
+    ought(!one.client->closed());
+
+    one.client->push(std::move(notice));
+
+    ought(one.client->read().empty());
+    ought(one.client->closed());
+    ought(!one.server->closed());
+    same(one.client->error(), std::string{});
+}

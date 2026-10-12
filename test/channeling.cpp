@@ -688,6 +688,23 @@ TRIAL("Schannel: data both ways in memory") {
     same(one.server->error(), std::string{});
 }
 
+// The end of an answer that runs until the connection closes is whole only when the other side
+// said so: `closed()` turns true once its close notification has been read, not before, and not on
+// the side that sent it.
+TRIAL("Schannel: the other side's close notification is seen once it has arrived") {
+    const Pair one = shook();
+
+    ought(!one.client->closed());
+
+    one.server->close();
+
+    ought(!one.client->closed());
+    ought(carried(*one.server, *one.client));
+    ought(one.client->read().empty());
+    ought(one.client->closed());
+    ought(!one.server->closed());
+}
+
 TRIAL("Schannel: 200 KB in pieces that do not line up with records") {
     const Pair one = shook();
 

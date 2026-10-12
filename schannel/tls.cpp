@@ -538,6 +538,9 @@ public:
         (void)stepped(&input);
     }
 
+    // Whether the other side has sent its close notification.
+    [[nodiscard]] bool closed() const override { return over_; }
+
     // What went wrong in this session, or empty when nothing has.
     [[nodiscard]] std::string error() const override { return amiss_; }
 
