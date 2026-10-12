@@ -271,8 +271,8 @@ TRIAL("Ciphers: a channel with a long-term key over the network, refused with an
         auto meeting = gate.accept(soon);
         auto joining = net::Stream::connect(gate.mine(), soon);
 
-        net::Stream answering_end = meeting.await();
-        net::Stream calling_end = joining.await();
+        net::Stream answering_end = std::move(meeting).get();
+        net::Stream calling_end = std::move(joining).get();
 
         const Bytes theirs = alike ? key : random(32);
 
@@ -282,18 +282,18 @@ TRIAL("Ciphers: a channel with a long-term key over the network, refused with an
             net::Channel::opened(std::move(calling_end), net::keyed(net::Side::calling, key, "twa 1", seam), seam, soon);
 
         if (!alike) {
-            threw(calling.await());
-            threw(answering.await());
+            threw(std::move(calling).get());
+            threw(std::move(answering).get());
             continue;
         }
 
-        const net::Channel one = answering.await();
-        const net::Channel two = calling.await();
+        const net::Channel one = std::move(answering).get();
+        const net::Channel two = std::move(calling).get();
 
-        two.send(bytes("dzień dobry"), soon).await();
-        one.send(bytes("dobry wieczór"), soon).await();
+        two.send(bytes("dzień dobry"), soon).get();
+        one.send(bytes("dobry wieczór"), soon).get();
 
-        ought(one.receive(soon).await() == bytes("dzień dobry"));
-        ought(two.receive(soon).await() == bytes("dobry wieczór"));
+        ought(one.receive(soon).get() == bytes("dzień dobry"));
+        ought(two.receive(soon).get() == bytes("dobry wieczór"));
     }
 }

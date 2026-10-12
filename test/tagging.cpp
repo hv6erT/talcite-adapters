@@ -875,13 +875,13 @@ TRIAL("Tags: the whole way through a file on disk and the seam") {
     const Seam<MetaProvider> meta{adapters::tags::provider()};
 
     same(std::string{meta.provider().name()}, std::string{"talcite tags"});
-    ought(meta.described(file).await() == described(raw));
-    ought(meta.pictured(file, 0).await() == lump(dot));
+    ought(meta.described(file).get() == described(raw));
+    ought(meta.pictured(file, 0).get() == lump(dot));
 
     bool amiss = false;
 
     try {
-        (void)meta.pictured(file, 5).await();
+        (void)meta.pictured(file, 5).get();
     } catch (const Refused& said) {
         amiss = std::string{said.what()} == "Meta provider refused: There is no such picture.";
     }

@@ -1092,14 +1092,14 @@ TRIAL("Schannel: over loopback, 200 KB both ways and a close") {
     auto meeting = gate.accept(soon);
     auto joining = net::Stream::connect(gate.mine(), soon);
 
-    net::Stream one = meeting.await();
-    net::Stream two = joining.await();
+    net::Stream one = std::move(meeting).get();
+    net::Stream two = std::move(joining).get();
 
     auto there = net::TlsStream::server(std::move(one), theirs, soon);
     auto here = net::TlsStream::client(std::move(two), ours, "talcite.test", soon);
 
-    net::TlsStream server = there.await();
-    net::TlsStream client = here.await();
+    net::TlsStream server = std::move(there).get();
+    net::TlsStream client = std::move(here).get();
 
     const std::string much(200000, 'y');
 
@@ -1107,9 +1107,9 @@ TRIAL("Schannel: over loopback, 200 KB both ways and a close") {
 
     std::string heard;
 
-    while (heard.size() < much.size()) heard += spelling(client.read(65536, soon).await());
+    while (heard.size() < much.size()) heard += spelling(client.read(65536, soon).get());
 
-    writing.await();
+    std::move(writing).get();
 
     ought(heard == much);
 
@@ -1117,15 +1117,15 @@ TRIAL("Schannel: over loopback, 200 KB both ways and a close") {
 
     heard.clear();
 
-    while (heard.size() < much.size()) heard += spelling(server.read(65536, soon).await());
+    while (heard.size() < much.size()) heard += spelling(server.read(65536, soon).get());
 
-    back.await();
+    std::move(back).get();
 
     ought(heard == much);
 
     client.close();
 
-    ought(server.read(4096, soon).await().empty());
+    ought(server.read(4096, soon).get().empty());
 }
 
 TRIAL("Schannel: over loopback, a foreign certificate is refused") {
@@ -1137,8 +1137,8 @@ TRIAL("Schannel: over loopback, a foreign certificate is refused") {
     auto meeting = gate.accept(soon);
     auto joining = net::Stream::connect(gate.mine(), soon);
 
-    net::Stream one = meeting.await();
-    net::Stream two = joining.await();
+    net::Stream one = std::move(meeting).get();
+    net::Stream two = std::move(joining).get();
 
     auto there = net::TlsStream::server(std::move(one), theirs, soon);
     auto here = net::TlsStream::client(std::move(two), ours, "talcite.test", soon);
@@ -1146,7 +1146,7 @@ TRIAL("Schannel: over loopback, a foreign certificate is refused") {
     bool refused = false;
 
     try {
-        (void)here.await();
+        (void)std::move(here).get();
     } catch (const net::TlsTrouble& why) {
         refused = true;
 

@@ -365,8 +365,8 @@ TRIAL("CPace: a channel over the network, refused with another password") {
         auto meeting = gate.accept(soon);
         auto joining = net::Stream::connect(gate.mine(), soon);
 
-        net::Stream answering_end = meeting.await();
-        net::Stream calling_end = joining.await();
+        net::Stream answering_end = std::move(meeting).get();
+        net::Stream calling_end = std::move(joining).get();
 
         auto answering = net::Channel::opened(
             std::move(answering_end), net::cpace(net::Side::answering, text("7KQ2-MX4P"), "twa share 1", seam), seam,
@@ -376,18 +376,18 @@ TRIAL("CPace: a channel over the network, refused with another password") {
             net::cpace(net::Side::calling, text(alike ? "7KQ2-MX4P" : "7KQ2-MX4R"), "twa share 1", seam), seam, soon);
 
         if (!alike) {
-            threw(calling.await());
-            threw(answering.await());
+            threw(std::move(calling).get());
+            threw(std::move(answering).get());
             continue;
         }
 
-        const net::Channel one = answering.await();
-        const net::Channel two = calling.await();
+        const net::Channel one = std::move(answering).get();
+        const net::Channel two = std::move(calling).get();
 
-        two.send(text("dzień dobry"), soon).await();
-        one.send(text("dobry wieczór"), soon).await();
+        two.send(text("dzień dobry"), soon).get();
+        one.send(text("dobry wieczór"), soon).get();
 
-        ought(one.receive(soon).await() == text("dzień dobry"));
-        ought(two.receive(soon).await() == text("dobry wieczór"));
+        ought(one.receive(soon).get() == text("dzień dobry"));
+        ought(two.receive(soon).get() == text("dobry wieczór"));
     }
 }

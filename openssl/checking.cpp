@@ -158,20 +158,20 @@ int main() {
         auto meeting = gate.accept(soon);
         auto joining = net::Stream::connect(gate.mine(), soon);
 
-        net::Stream one = meeting.await();
-        net::Stream two = joining.await();
+        net::Stream one = std::move(meeting).get();
+        net::Stream two = std::move(joining).get();
 
         auto there = net::TlsStream::server(std::move(one), server, soon);
         auto here = net::TlsStream::client(std::move(two), client, named, soon);
 
-        net::TlsStream serving = there.await();
-        net::TlsStream asking = here.await();
+        net::TlsStream serving = std::move(there).get();
+        net::TlsStream asking = std::move(here).get();
 
         std::cout << "handshake completed\n";
 
-        asking.write(spelt("witaj przez TLS"), soon).await();
+        asking.write(spelt("witaj przez TLS"), soon).get();
 
-        std::cout << "server heard: " << spelling(serving.read(4096, soon).await()) << "\n";
+        std::cout << "server heard: " << spelling(serving.read(4096, soon).get()) << "\n";
 
         const std::string much(200000, 'x');
 
@@ -180,21 +180,21 @@ int main() {
         std::string made;
 
         while (made.size() < much.size()) {
-            const Bytes came = asking.read(65536, soon).await();
+            const Bytes came = asking.read(65536, soon).get();
 
             if (came.empty()) break;
 
             made += spelling(came);
         }
 
-        writing.await();
+        std::move(writing).get();
 
         std::cout << "passed through the cipher: " << made.size() << " bytes, matching: "
                   << (made == much ? "yes" : "NO") << "\n";
 
         asking.close();
 
-        std::cout << "after closing, the server reads: " << serving.read(64, soon).await().size()
+        std::cout << "after closing, the server reads: " << serving.read(64, soon).get().size()
                   << " bytes\n";
     } catch (const std::exception& why) {
         std::cout << "trouble: " << why.what() << "\n";

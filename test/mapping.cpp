@@ -100,7 +100,7 @@ struct Desk {
                 break;
             }
 
-            const Bytes got = plain.read(4096, soon).await();
+            const Bytes got = plain.read(4096, soon).get();
 
             if (got.empty()) return {};
 
@@ -113,7 +113,7 @@ struct Desk {
             much = std::stoul(head.substr(at + 16, head.find('\r', at) - at - 16));
 
         while (kept.size() < much) {
-            const Bytes got = plain.read(4096, soon).await();
+            const Bytes got = plain.read(4096, soon).get();
 
             if (got.empty()) break;
 
@@ -132,13 +132,13 @@ struct Desk {
         plain.write(bytes("HTTP/1.1 " + std::to_string(status) + " X\r\nContent-Type: text/xml; charset=\"utf-8\"\r\nContent-Length: " +
                           std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body),
                     soon)
-            .await();
+            .get();
         plain.close();
     }
 };
 
 // The next connection to the stand-in router, accepted within `soon`.
-Desk accepted(const net::Listener& gate) { return Desk{gate.accept(soon).await(), {}}; }
+Desk accepted(const net::Listener& gate) { return Desk{gate.accept(soon).get(), {}}; }
 
 }
 
@@ -159,13 +159,13 @@ TRIAL("Router: UPnP on real XML — the service, error 718, the external address
 
     auto opening = router.open(net::Carrier::tcp, 4000, std::chrono::seconds{3600});
 
-    const net::Datagram search = ssdp.receive(1500, soon).await();
+    const net::Datagram search = ssdp.receive(1500, soon).get();
 
     ssdp.send(search.from,
               bytes("HTTP/1.1 200 OK\r\nST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\nLOCATION: http://127.0.0.1:" +
                     std::to_string(gate.mine().port()) + "/rootDesc.xml\r\nSERVER: miniupnpd/2.3\r\n\r\n"),
               soon)
-        .await();
+        .get();
 
     Desk describing = accepted(gate);
 
@@ -187,7 +187,7 @@ TRIAL("Router: UPnP on real XML — the service, error 718, the external address
     (void)asking.asked();
     asking.answered(200, address);
 
-    const net::Opening one = opening.await();
+    const net::Opening one = std::move(opening).get();
 
     ought(one.by == net::Opener::upnp);
     same(one.outside.text(), std::string{"198.51.100.23"});

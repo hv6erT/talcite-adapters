@@ -33,7 +33,7 @@ int main(int count, char** given) {
     try {
         const net::HttpClient client{Seam<net::TlsProvider>{adapters::schannel::provider()}};
 
-        const net::Response got = client.get(net::Request{*url, {}}).await();
+        const net::Response got = client.get(net::Request{*url, {}}).get();
 
         std::cout << "handshake with " << url->host << " completed, certificate accepted\n";
         std::cout << "response " << got.status << ", " << got.body.size() << " bytes\n";
