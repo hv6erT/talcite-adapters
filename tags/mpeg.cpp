@@ -142,6 +142,7 @@ bool mpeg(Walk& walk, Gathered& out) {
     const Header& one = *found;
 
     out.into.type = "audio/mpeg";
+    out.codec = one.layer == 3 ? "mp3" : one.layer == 2 ? "mp2" : "mp1";
     out.into.properties.rate = one.rate;
     out.into.properties.channels = static_cast<std::uint16_t>(one.mono ? 1 : 2);
 

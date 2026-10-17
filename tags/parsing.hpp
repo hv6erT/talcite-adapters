@@ -96,6 +96,7 @@ struct Gathered {
     Bytes* bytes = nullptr;
     bool found = false;
     std::string refused;
+    std::string codec;
 
     void field(meta::Scheme scheme, std::string key, meta::Value value);
 
@@ -125,6 +126,14 @@ struct Gathered {
 [[nodiscard]] std::string image_type(std::span<const std::byte> head);
 
 [[nodiscard]] std::string image_named(std::string_view said);
+
+[[nodiscard]] std::optional<std::uint16_t> depth_in(std::string_view codec, std::span<const std::byte> data);
+
+[[nodiscard]] meta::Transfer transfer_of(std::uint64_t code);
+
+[[nodiscard]] std::string vfw_codec(std::string fourcc);
+
+[[nodiscard]] std::string acm_codec(std::uint16_t tag);
 
 [[nodiscard]] std::uintmax_t id3v2(Walk& walk, Gathered& out);
 

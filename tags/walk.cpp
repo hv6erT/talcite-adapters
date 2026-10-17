@@ -437,4 +437,77 @@ std::string image_named(std::string_view said) {
     return made;
 }
 
+
+// The bit depth a codec's configuration record says (Matroska's CodecPrivate, MP4's hvcC and
+// av1C): HEVC (hvcC, bitDepthLumaMinus8 in byte 17) and AV1
+// (av1C, the high_bitdepth and twelve_bit flags in byte 2). None for other codecs and for data
+// too short to say it.
+std::optional<std::uint16_t> depth_in(std::string_view codec, std::span<const std::byte> data) {
+    if (codec == "hevc" && data.size() > 17 && std::to_integer<unsigned>(data[0]) == 1)
+        return static_cast<std::uint16_t>((std::to_integer<unsigned>(data[17]) & 0x07u) + 8);
+
+    if (codec == "av1" && data.size() > 2 && (std::to_integer<unsigned>(data[0]) & 0x80u) != 0) {
+        const unsigned flags = std::to_integer<unsigned>(data[2]);
+
+        if ((flags & 0x40u) == 0) return std::uint16_t{8};
+
+        return static_cast<std::uint16_t>((flags & 0x20u) != 0 ? 12 : 10);
+    }
+
+    return std::nullopt;
+}
+
+// The transfer of a picture by the code of ITU-T H.273: 16 is PQ (HDR10, Dolby Vision), 18 is HLG;
+// the rest is a standard range.
+meta::Transfer transfer_of(std::uint64_t code) {
+    if (code == 16) return meta::Transfer::pq;
+
+    if (code == 18) return meta::Transfer::hlg;
+
+    return meta::Transfer::standard;
+}
+
+
+// The codec of a picture by the four characters of its compression (Video for Windows: AVI, and
+// Matroska's V_MS/VFW/FOURCC), in the short names of the meta streams; one not listed stays as it
+// is written, in lower case.
+std::string vfw_codec(std::string fourcc) {
+    for (char& one : fourcc)
+        if (one >= 'A' && one <= 'Z') one = static_cast<char>(one - 'A' + 'a');
+
+    static constexpr std::pair<std::string_view, std::string_view> known[] = {
+        {"h264", "h264"}, {"x264", "h264"}, {"avc1", "h264"}, {"hevc", "hevc"}, {"h265", "hevc"}, {"hvc1", "hevc"},
+        {"xvid", "mpeg4"}, {"divx", "mpeg4"}, {"dx50", "mpeg4"}, {"fmp4", "mpeg4"}, {"mp4v", "mpeg4"}, {"div3", "msmpeg4"},
+        {"mjpg", "mjpeg"}, {"ffv1", "ffv1"}, {"mpg2", "mpeg2"}, {"vp80", "vp8"}, {"vp90", "vp9"}, {"av01", "av1"}};
+
+    for (const auto& [given, made] : known)
+        if (fourcc == given) return std::string{made};
+
+    while (!fourcc.empty() && (fourcc.back() == ' ' || fourcc.back() == '\0')) fourcc.pop_back();
+
+    return fourcc;
+}
+
+// The codec of a sound by its WAVE format tag (AVI, and Matroska's A_MS/ACM); one not listed is
+// none.
+std::string acm_codec(std::uint16_t tag) {
+    switch (tag) {
+        case 0x0001:
+        case 0x0003:
+        case 0xFFFE: return "pcm";
+        case 0x0050: return "mp2";
+        case 0x0055: return "mp3";
+        case 0x00FF:
+        case 0x1610:
+        case 0x706D: return "aac";
+        case 0x2000: return "ac3";
+        case 0x2001: return "dts";
+        case 0xF1AC: return "flac";
+        case 0x674F:
+        case 0x6750:
+        case 0x6751: return "vorbis";
+        default: return {};
+    }
+}
+
 }

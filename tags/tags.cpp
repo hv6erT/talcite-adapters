@@ -87,6 +87,7 @@ void gathered(meta::Reader& from, Gathered& out) {
 
     if (starts(head, "MAC ")) {
         out.into.type = "audio/x-ape";
+        out.codec = "ape";
         (void)trailing(from, out);
 
         return;
@@ -94,6 +95,7 @@ void gathered(meta::Reader& from, Gathered& out) {
 
     if (starts(head, "MPCK") || starts(head, "MP+")) {
         out.into.type = "audio/x-musepack";
+        out.codec = "musepack";
         (void)trailing(from, out);
 
         return;
@@ -131,11 +133,25 @@ public:
     [[nodiscard]] std::string_view name() const override { return "talcite tags"; }
 
     // Describes the file. Never refuses: an unknown or damaged file still gives a description,
-    // possibly empty or marked `damaged`.
+    // possibly empty or marked `damaged`. A file of one sound (MP3, FLAC, Ogg, WavPack…) has no
+    // track list, so its one stream is made from the codec the format names and the properties.
     [[nodiscard]] std::string describe(meta::Reader& from, meta::Description& into) override {
         Gathered out{into};
 
         gathered(from, out);
+
+        if (into.streams.empty() && !out.codec.empty()) {
+            meta::Stream sound;
+
+            sound.kind = meta::Stream::Kind::audio;
+            sound.codec = out.codec;
+            sound.channels = into.properties.channels;
+            sound.rate = into.properties.rate;
+            sound.depth = into.properties.depth;
+            sound.bitrate = into.properties.bitrate;
+
+            into.streams.push_back(std::move(sound));
+        }
 
         return {};
     }

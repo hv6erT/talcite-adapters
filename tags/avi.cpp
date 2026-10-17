@@ -1,7 +1,10 @@
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 
 #include "parsing.hpp"
 
@@ -12,6 +15,11 @@
 // (OpenDML) LIST odml with dmlh, the number of frames in the whole file. The avih count covers only
 // the first RIFF piece of such a file, so dmlh goes first, then the length of the first video
 // stream, and avih last. Only the headers are read; the frames in LIST movi are not touched.
+//
+// Streams: each strl with its strf, the format of the stream: for a picture BITMAPINFOHEADER (the
+// size and the codec's four characters), for a sound WAVEFORMATEX (the format tag, channels,
+// sample rate, average bytes a second and bits a sample); strn names the stream. AVI keeps no
+// language.
 namespace talcite::adapters::tags {
 
 namespace {
@@ -76,6 +84,76 @@ void stream_read(Walk& body, Heard& heard) {
     if (lasting < longest) heard.stream = std::chrono::milliseconds{static_cast<std::int64_t>(lasting)};
 }
 
+// A stream list: the kind from strh (whose length also goes to `stream_read`), the format from
+// strf, the name from strn. None for a stream that is neither a picture, a sound nor text.
+[[nodiscard]] std::optional<meta::Stream> listed_stream(Walk& body, Heard& heard, Gathered& out) {
+    meta::Stream made;
+    std::string kind;
+
+    while (std::optional<Chunk> inner = next(body, out)) {
+        Walk& one = inner->body;
+
+        if (inner->id == "strh") {
+            Walk again = one;
+
+            kind = again.chars(4);
+            stream_read(one, heard);
+        } else if (inner->id == "strf" && kind == "vids") {
+            one.skip(4);
+
+            const std::uint32_t wide = one.le32();
+            const std::uint32_t high = one.le32();
+
+            one.skip(4);
+
+            const std::string fourcc = one.chars(4);
+
+            if (one.spoiled()) continue;
+
+            made.codec = vfw_codec(fourcc);
+
+            // A negative height (rows from the top down) is the same size.
+            const std::uint32_t tall = (high & 0x80000000u) != 0 ? ~high + 1 : high;
+
+            if (wide > 0 && wide < 0x10000) made.width = wide;
+
+            if (tall > 0 && tall < 0x10000) made.height = tall;
+        } else if (inner->id == "strf" && kind == "auds") {
+            const std::uint16_t tag = one.le16();
+            const std::uint16_t channels = one.le16();
+            const std::uint32_t rate = one.le32();
+            const std::uint32_t bytes = one.le32();
+
+            one.skip(2);
+
+            const std::uint16_t bits = one.le16();
+
+            if (one.spoiled()) continue;
+
+            made.codec = acm_codec(tag);
+
+            if (channels > 0) made.channels = channels;
+
+            if (rate > 0) made.rate = rate;
+
+            if (bytes > 0 && bytes < 0x10000000u) made.bitrate = bytes * 8;
+
+            if (made.codec == "pcm" && bits > 0) made.depth = bits;
+        } else if (inner->id == "strn") {
+            made.name = one.chars(static_cast<std::size_t>(std::min<std::uintmax_t>(one.left(), 256)));
+
+            if (const std::size_t end = made.name.find('\0'); end != std::string::npos) made.name.resize(end);
+        }
+    }
+
+    if (kind == "vids") made.kind = meta::Stream::Kind::video;
+    else if (kind == "auds") made.kind = meta::Stream::Kind::audio;
+    else if (kind == "txts") made.kind = meta::Stream::Kind::subtitle;
+    else return std::nullopt;
+
+    return made;
+}
+
 // The headers list: avih, the stream lists and the OpenDML list.
 void headers_read(Walk& body, Heard& heard, Gathered& out) {
     while (std::optional<Chunk> one = next(body, out)) {
@@ -84,8 +162,7 @@ void headers_read(Walk& body, Heard& heard, Gathered& out) {
             one->body.skip(12);
             heard.frames = one->body.le32();
         } else if (one->id == "LIST" && one->form == "strl") {
-            while (std::optional<Chunk> inner = next(one->body, out))
-                if (inner->id == "strh") stream_read(inner->body, heard);
+            if (std::optional<meta::Stream> stream = listed_stream(one->body, heard, out)) out.into.streams.push_back(std::move(*stream));
         } else if (one->id == "LIST" && one->form == "odml") {
             while (std::optional<Chunk> inner = next(one->body, out))
                 if (inner->id == "dmlh") {

@@ -45,6 +45,7 @@ void wavpack(Walk& walk, Gathered& out) {
     walk.skip(4);
 
     out.into.type = "audio/x-wavpack";
+    out.codec = "wavpack";
 
     if (walk.spoiled() || size < 24) return out.damaged();
 

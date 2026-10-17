@@ -1,5 +1,7 @@
+#include <algorithm>
 #include <bit>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <optional>
 #include <string>
@@ -23,6 +25,11 @@
 // rate from the sample entry, bit depth only for lossless codecs (ALAC, FLAC), since the 16 in an
 // AAC entry is a nominal value, not a depth. A video track makes the file a video; without one it
 // is audio.
+//
+// Streams: every picture, sound and subtitle track, with its codec from the sample entry, its
+// language from mdhd, a picture's size from the sample entry and its bit depth and transfer from
+// hvcC, av1C and colr, a sound's properties as above, and the average bitrate from btrt or esds.
+// A QuickTime text track counts as subtitles only when it is enabled: disabled ones carry chapters.
 //
 // The moov atom often comes after mdat, that is at the end of a file of several hundred megabytes,
 // so the content of atoms that do not matter here is skipped instead of read.
@@ -105,11 +112,19 @@ struct Box {
     return made;
 }
 
-// esds: an ES_Descriptor containing a DecoderConfigDescriptor with the average bitrate.
-[[nodiscard]] std::optional<std::uint32_t> average(Walk& body) {
+struct Elementary {
+    std::optional<std::uint8_t> object;
+    std::optional<std::uint32_t> bitrate;
+};
+
+// esds: an ES_Descriptor containing a DecoderConfigDescriptor with the object type (which audio
+// codec, MPEG-4 AAC or MPEG-1/2 Layer III) and the average bitrate.
+[[nodiscard]] Elementary elementary(Walk& body) {
+    Elementary made;
+
     body.skip(4);
 
-    if (body.u8() != 0x03) return std::nullopt;
+    if (body.u8() != 0x03) return made;
 
     (void)described_size(body);
     body.skip(2);
@@ -122,23 +137,118 @@ struct Box {
 
     if ((flags & 0x20u) != 0) body.skip(2);
 
-    if (body.u8() != 0x04) return std::nullopt;
+    if (body.u8() != 0x04) return made;
 
     (void)described_size(body);
-    body.skip(1 + 1 + 3 + 4);
 
-    const std::uint32_t made = body.be32();
+    const std::uint8_t object = body.u8();
 
-    if (body.spoiled() || made == 0) return std::nullopt;
+    body.skip(1 + 3 + 4);
+
+    const std::uint32_t average = body.be32();
+
+    if (body.spoiled()) return made;
+
+    made.object = object;
+
+    if (average > 0) made.bitrate = average;
 
     return made;
 }
 
 struct Track {
     std::string handler;
+    bool enabled = true;
     std::optional<std::chrono::milliseconds> duration;
     meta::Properties sound;
+    meta::Stream stream;
 };
+
+// The codec of a sample entry by its four characters, in the short names of the meta streams; an
+// entry not listed stays as it is called.
+[[nodiscard]] std::string coded(const std::string& entry) {
+    static constexpr std::pair<std::string_view, std::string_view> known[] = {
+        {"avc1", "h264"}, {"avc3", "h264"}, {"hvc1", "hevc"}, {"hev1", "hevc"}, {"dvh1", "hevc"}, {"dvhe", "hevc"},
+        {"av01", "av1"}, {"vp09", "vp9"}, {"vp08", "vp8"}, {"mp4v", "mpeg4"}, {"apcn", "prores"}, {"apch", "prores"},
+        {"apcs", "prores"}, {"apco", "prores"}, {"ap4h", "prores"}, {"jpeg", "mjpeg"}, {"mjpa", "mjpeg"},
+        {"mp4a", "aac"}, {".mp3", "mp3"}, {"ac-3", "ac3"}, {"ec-3", "eac3"}, {"alac", "alac"}, {"fLaC", "flac"},
+        {"Opus", "opus"}, {"mlpa", "truehd"}, {"dtsc", "dts"}, {"dtsh", "dts"}, {"dtsl", "dts"}, {"dtse", "dts"},
+        {"lpcm", "pcm"}, {"sowt", "pcm"}, {"twos", "pcm"}, {"ipcm", "pcm"}, {"fpcm", "pcm"}, {"tx3g", "mov_text"},
+        {"wvtt", "webvtt"}, {"stpp", "ttml"}, {"c608", "cea608"}};
+
+    for (const auto& [given, made] : known)
+        if (entry == given) return std::string{made};
+
+    return entry;
+}
+
+// The language of mdhd: three letters of five bits each after the time fields (ISO 639-2/T, "und"
+// for none). A QuickTime file may give a Macintosh language number instead, under 0x400, which
+// says nothing here.
+[[nodiscard]] std::string spoken(Walk& body) {
+    const std::uint8_t version = body.u8();
+
+    body.skip(3 + (version == 1 ? 8 + 8 + 4 + 8 : 4 + 4 + 4 + 4));
+
+    const std::uint16_t code = body.be16();
+
+    if (body.spoiled() || code < 0x400) return {};
+
+    std::string made;
+
+    for (const int shift : {10, 5, 0}) made += static_cast<char>(((code >> shift) & 0x1Fu) + 0x60);
+
+    return made;
+}
+
+// The boxes inside a sample entry that tell more than the entry: btrt (the average bitrate), and
+// for a picture hvcC and av1C (the bit depth) and colr (the transfer).
+void configured(Walk& body, Track& track, Gathered& out) {
+    while (std::optional<Box> inner = next(body, out)) {
+        Walk& one = inner->body;
+
+        if (inner->type == "btrt") {
+            one.skip(8);
+
+            const std::uint32_t average = one.be32();
+
+            if (!one.spoiled() && average > 0) track.stream.bitrate = average;
+        } else if (inner->type == "hvcC" || inner->type == "av1C") {
+            const Bytes record = one.take(static_cast<std::size_t>(std::min<std::uintmax_t>(one.left(), 32)));
+
+            if (const std::optional<std::uint16_t> depth = depth_in(inner->type == "hvcC" ? "hevc" : "av1", record))
+                track.stream.depth = depth;
+        } else if (inner->type == "colr") {
+            const std::string kind = one.chars(4);
+
+            one.skip(2);
+
+            const std::uint16_t transfer = one.be16();
+
+            if (!one.spoiled() && (kind == "nclx" || kind == "nclc")) track.stream.transfer = transfer_of(transfer);
+        }
+    }
+}
+
+// A visual sample entry: the coded size in pixels, then the boxes that tell more.
+void pictured_entry(Box& entry, Track& track, Gathered& out) {
+    Walk& body = entry.body;
+
+    body.skip(24);
+
+    const std::uint16_t wide = body.be16();
+    const std::uint16_t high = body.be16();
+
+    body.skip(50);
+
+    if (body.spoiled()) return;
+
+    if (wide > 0) track.stream.width = wide;
+
+    if (high > 0) track.stream.height = high;
+
+    configured(body, track, out);
+}
 
 // An audio sample entry (mp4a, alac, fLaC, Opus…): channels and sample rate in the common part, or
 // elsewhere in QuickTime version 2; the codec atoms follow.
@@ -176,7 +286,17 @@ void sampled(Box& entry, Track& track, Gathered& out) {
 
     while (std::optional<Box> inner = next(body, out)) {
         if (inner->type == "esds") {
-            if (const std::optional<std::uint32_t> made = average(inner->body)) track.sound.bitrate = made;
+            const Elementary made = elementary(inner->body);
+
+            if (made.bitrate) track.sound.bitrate = made.bitrate;
+
+            if (made.object == 0x69 || made.object == 0x6B) track.stream.codec = "mp3";
+        } else if (inner->type == "btrt") {
+            inner->body.skip(8);
+
+            const std::uint32_t average = inner->body.be32();
+
+            if (!inner->body.spoiled() && average > 0 && !track.sound.bitrate) track.sound.bitrate = average;
         } else if (inner->type == "alac") {
             Walk& alac = inner->body;
 
@@ -219,24 +339,64 @@ void sampled(Box& entry, Track& track, Gathered& out) {
     }
 }
 
-// Reads a trak atom into `track`, descending through mdia, minf and stbl: the duration from mdhd,
-// the handler ("soun", "vide") from hdlr and, for a sound track, the properties of the first sample
-// entry in stsd.
+// Reads a trak atom into `track`, descending through mdia, minf and stbl: whether it is enabled
+// from tkhd, the duration and the language from mdhd, the handler ("soun", "vide", "sbtl"…) from
+// hdlr and from the first sample entry in stsd the codec and, for a sound or a picture, what its
+// entry tells.
 void track_read(Walk& body, Track& track, Gathered& out) {
     while (std::optional<Box> box = next(body, out)) {
         if (box->type == "mdia" || box->type == "minf" || box->type == "stbl") {
             track_read(box->body, track, out);
+        } else if (box->type == "tkhd") {
+            box->body.skip(1);
+
+            const std::uint32_t flags = box->body.be24();
+
+            if (!box->body.spoiled()) track.enabled = (flags & 1u) != 0;
         } else if (box->type == "mdhd") {
+            Walk again = box->body;
+
             track.duration = lasting(box->body);
+            track.stream.language = spoken(again);
         } else if (box->type == "hdlr") {
             box->body.skip(8);
             track.handler = box->body.chars(4);
-        } else if (box->type == "stsd" && track.handler == "soun") {
+        } else if (box->type == "stsd") {
             box->body.skip(8);
 
-            if (std::optional<Box> entry = next(box->body, out)) sampled(*entry, track, out);
+            std::optional<Box> entry = next(box->body, out);
+
+            if (!entry) continue;
+
+            track.stream.codec = coded(entry->type);
+
+            if (track.handler == "soun") sampled(*entry, track, out);
+            else if (track.handler == "vide") pictured_entry(*entry, track, out);
         }
     }
+}
+
+// The stream of a read track: a picture, a sound (with the properties of its entry) or subtitles;
+// none for other tracks (hints, time codes, metadata) and for a disabled QuickTime text track,
+// which carries chapters.
+[[nodiscard]] std::optional<meta::Stream> streamed(Track track) {
+    meta::Stream made = std::move(track.stream);
+
+    if (track.handler == "vide") {
+        made.kind = meta::Stream::Kind::video;
+    } else if (track.handler == "soun") {
+        made.kind = meta::Stream::Kind::audio;
+        made.channels = track.sound.channels;
+        made.rate = track.sound.rate;
+        made.depth = track.sound.depth;
+        made.bitrate = track.sound.bitrate ? track.sound.bitrate : made.bitrate;
+    } else if (track.handler == "sbtl" || track.handler == "subt" || track.handler == "clcp" || (track.handler == "text" && track.enabled)) {
+        made.kind = meta::Stream::Kind::subtitle;
+    } else {
+        return std::nullopt;
+    }
+
+    return made;
 }
 
 // A big-endian integer of up to eight bytes from a "data" atom; with `signed_` a shorter value is
@@ -381,6 +541,8 @@ void mp4(meta::Reader& from, Gathered& out) {
                 track_read(box->body, track, out);
 
                 if (track.handler == "vide") video = true;
+
+                if (std::optional<meta::Stream> stream = streamed(track)) out.into.streams.push_back(std::move(*stream));
 
                 if (track.handler == "soun" && !sound) sound = std::move(track);
             } else if (box->type == "udta") {

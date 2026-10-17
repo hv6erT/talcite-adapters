@@ -169,6 +169,7 @@ void flac(Walk& walk, Gathered& out) {
     walk.skip(4);
 
     out.into.type = "audio/flac";
+    out.codec = "flac";
 
     bool last = false;
 

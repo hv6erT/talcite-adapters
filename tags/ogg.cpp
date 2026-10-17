@@ -203,18 +203,21 @@ void ogg(meta::Reader& from, Gathered& out) {
     if (starts(*first, "\x01vorbis") && first->size() >= 30) {
         codec = Codec::vorbis;
         out.into.type = "audio/ogg";
+        out.codec = "vorbis";
         rate = le32_of(*first, 12);
         nominal = le32_of(*first, 20);
         out.into.properties.channels = std::to_integer<std::uint16_t>((*first)[11]);
     } else if (starts(*first, "OpusHead") && first->size() >= 19) {
         codec = Codec::opus;
         out.into.type = "audio/ogg";
+        out.codec = "opus";
         rate = 48000;
         skipped = std::to_integer<std::uint32_t>((*first)[10]) | (std::to_integer<std::uint32_t>((*first)[11]) << 8);
         out.into.properties.channels = std::to_integer<std::uint16_t>((*first)[9]);
     } else if (starts(*first, "\x7F" "FLAC") && first->size() >= 13 + 38) {
         codec = Codec::flac;
         out.into.type = "audio/ogg";
+        out.codec = "flac";
 
         Held held{*first};
         Walk info{held, 13 + 4, 13 + 4 + 34};
