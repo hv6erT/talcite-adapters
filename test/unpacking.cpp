@@ -43,6 +43,9 @@ constexpr std::string_view two =
 // Raw DEFLATE of "surowy DEFLATE " twenty times.
 constexpr std::string_view raw = "2b2e2dca2faf54707175f3710c7155281ee5e2e60200";
 
+// The zlib stream (RFC 1950) of "zlib jak w PDF " twenty times.
+constexpr std::string_view framed = "789cabcac94c52c84acc56285708707153a81ae5e2e60200d9fd5e61";
+
 // The CRC-32 of the bytes (the gzip polynomial), computed here bit by bit.
 std::uint32_t crc_of(const Bytes& given) {
     std::uint32_t made = 0xFFFFFFFFu;
@@ -120,9 +123,9 @@ bool refused(Packing which, const Bytes& given) {
 }
 
 // A gzip member with a file name in its header unpacks whole and in pieces of one and seven bytes;
-// two members follow each other; raw DEFLATE unpacks too. The stream has ended only once a member's
-// trailer is in.
-TRIAL("miniz: gzip with a name, two members and raw DEFLATE, whole and in pieces") {
+// two members follow each other; raw DEFLATE and a zlib stream unpack too. The stream has ended
+// only once a member's trailer is in.
+TRIAL("miniz: gzip with a name, two members, raw DEFLATE and zlib, whole and in pieces") {
     for (const std::size_t piece : {std::size_t{1000}, std::size_t{1}, std::size_t{7}}) {
         std::string made;
 
@@ -141,6 +144,16 @@ TRIAL("miniz: gzip with a name, two members and raw DEFLATE, whole and in pieces
         std::string wanted;
 
         for (int at = 0; at < 20; ++at) wanted += "surowy DEFLATE ";
+
+        same(made, wanted);
+
+        made.clear();
+
+        ought(unpacked(Packing::zlib, unhexed(framed), piece, made));
+
+        wanted.clear();
+
+        for (int at = 0; at < 20; ++at) wanted += "zlib jak w PDF ";
 
         same(made, wanted);
     }
@@ -170,7 +183,11 @@ TRIAL("miniz: a long stream unpacks whole, fed at once or in pieces") {
 }
 
 // Damage is refused: not gzip at all, another method, reserved flags, a wrong checksum, a wrong
-// length, damaged DEFLATE, and bytes after the end of a raw stream.
+// length, damaged DEFLATE, and bytes after the end of a raw stream; for zlib a wrong Adler-32, a
+// header whose check fails, one that wants a preset dictionary, and bytes after the trailer. A zlib
+// stream cut before its checksum has not ended. Nine bytes the fuzzer found make miniz give output
+// forever without taking input (a code table with no end of block); they are refused, in zlib and
+// in raw DEFLATE, instead of filling the memory.
 TRIAL("miniz: damaged data is refused, not shortened") {
     ought(refused(Packing::gzip, unhexed("00112233445566778899")));
     ought(refused(Packing::gzip, unhexed("1f8b07000000000000ff")));
@@ -195,6 +212,27 @@ TRIAL("miniz: damaged data is refused, not shortened") {
     trailing.push_back(std::byte{0x00});
 
     ought(refused(Packing::deflate, trailing));
+
+    Bytes adler = unhexed(framed);
+
+    adler.back() ^= std::byte{0x01};
+
+    ought(refused(Packing::zlib, adler));
+    ought(refused(Packing::zlib, unhexed("7802")));
+    ought(refused(Packing::zlib, unhexed("78bb")));
+
+    Bytes after = unhexed(framed);
+
+    after.push_back(std::byte{0x0A});
+
+    ought(refused(Packing::zlib, after));
+
+    ought(refused(Packing::zlib, unhexed("78daad560000000000")));
+    ought(refused(Packing::deflate, unhexed("ad560000000000")));
+
+    std::string short_one;
+
+    ought(!unpacked(Packing::zlib, unhexed(framed.substr(0, framed.size() - 2)), 1000, short_one));
 
     const Seam<UnpackProvider> seam{adapters::miniz::provider()};
 

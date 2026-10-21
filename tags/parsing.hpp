@@ -10,6 +10,8 @@
 
 #include "talcite/bytes.hpp"
 #include "talcite/meta.hpp"
+#include "talcite/seam.hpp"
+#include "talcite/unpack.hpp"
 
 namespace talcite::adapters::tags {
 
@@ -164,5 +166,9 @@ void wavpack(Walk& walk, Gathered& out);
 void matroska(meta::Reader& from, Gathered& out);
 
 void avi(meta::Reader& from, Gathered& out);
+
+[[nodiscard]] bool pdf_ahead(meta::Reader& from);
+
+void pdf_document(meta::Reader& from, Gathered& out, const Seam<UnpackProvider>& unpacking);
 
 }

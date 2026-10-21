@@ -22,6 +22,11 @@ if(ADAPTERS_MINIZ)
   list(APPEND ADAPTERS_TEST_SOURCES unpacking.cpp)
 endif()
 
+# PDF documents through the tag parser, with miniz unpacking their streams, as twa binds them.
+if(ADAPTERS_TAGS AND ADAPTERS_MINIZ)
+  list(APPEND ADAPTERS_TEST_SOURCES documenting.cpp)
+endif()
+
 # JSON against foreign text: the nlohmann adapter.
 if(ADAPTERS_NLOHMANN)
   list(APPEND ADAPTERS_TEST_SOURCES jsoning.cpp)

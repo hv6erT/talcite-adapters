@@ -16,9 +16,11 @@
 // All knowledge of miniz is contained in this file. miniz inflates raw DEFLATE (RFC 1951) through
 // its zlib-like stream; the gzip framing around it (RFC 1952) is read here, because miniz does not
 // read gzip headers: the header with its optional fields, the deflated body, and the trailer with
-// the CRC-32 and the length modulo 2^32, both checked. A gzip file may hold several members one after
-// another (`cat a.gz b.gz`), and their contents simply follow each other. Damage, a wrong checksum
-// or bytes that are no member are a refusal (`Refused`), never a quietly shorter output.
+// the CRC-32 and the length modulo 2^32, both checked. A gzip file may hold several members one
+// after another (`cat a.gz b.gz`), and their contents simply follow each other. The zlib framing
+// (RFC 1950), which PDF streams use, is read here too: two header bytes and the Adler-32 at the
+// end. Damage, a wrong checksum or bytes that are no member are a refusal (`Refused`), never a
+// quietly shorter output.
 //
 // Unpacking goes in pieces: `fed` takes whatever bytes came and gives back whatever they unpacked
 // to, so a file of gigabytes needs no more memory than a piece and miniz's 32 KiB window.
@@ -30,6 +32,11 @@ constexpr std::string_view named = "miniz";
 
 // How many unpacked bytes one call of the inflater may produce before the output grows.
 constexpr std::size_t stride = 64 * 1024;
+
+// The most DEFLATE gives for one byte it takes: a match of 258 bytes coded in two bits, so 1032
+// bytes; and the slack for what the first bytes may give before the ratio settles.
+constexpr std::uint64_t most_ratio = 1032;
+constexpr std::uint64_t ratio_slack = 64 * 1024;
 
 // The flags of a gzip header (RFC 1952, 2.3.1).
 constexpr std::uint8_t with_crc = 0x02;
@@ -64,13 +71,18 @@ public:
     }
 
     // Inflates from the bytes, appending the output to `into`; returns how many input bytes it took
-    // and whether the DEFLATE stream has ended (then the rest of the input is not its).
+    // and whether the DEFLATE stream has ended (then the rest of the input is not its). Output past
+    // what DEFLATE can give for the input taken so far (`most_ratio`) is damage: a code table
+    // without an end of block makes miniz give output forever without taking input, and that is
+    // a refusal here rather than all the memory there is. The counts are ours, 64-bit, because
+    // miniz's totals are 32-bit on Windows.
     std::pair<std::size_t, bool> inflated(std::span<const std::byte> given, Bytes& into) {
         stream_.next_in = reinterpret_cast<const unsigned char*>(given.data());
         stream_.avail_in = static_cast<unsigned int>(given.size());
 
         for (;;) {
             const std::size_t before = into.size();
+            const unsigned int waiting = stream_.avail_in;
 
             into.resize(before + stride);
 
@@ -80,6 +92,11 @@ public:
             const int status = mz_inflate(&stream_, MZ_NO_FLUSH);
 
             into.resize(before + stride - stream_.avail_out);
+
+            taken_ += waiting - stream_.avail_in;
+            given_ += stride - stream_.avail_out;
+
+            if (given_ > taken_ * most_ratio + ratio_slack) throw damaged("The DEFLATE data is damaged.");
 
             const std::size_t taken = given.size() - stream_.avail_in;
 
@@ -97,11 +114,15 @@ private:
     // Begins a raw stream (negative window bits: no zlib wrapper) with the largest window.
     void begun() {
         stream_ = mz_stream{};
+        taken_ = 0;
+        given_ = 0;
 
         if (mz_inflateInit2(&stream_, -MZ_DEFAULT_WINDOW_BITS) != MZ_OK) throw damaged("miniz could not start inflating.");
     }
 
     mz_stream stream_{};
+    std::uint64_t taken_ = 0;
+    std::uint64_t given_ = 0;
 };
 
 // Raw DEFLATE: the stream alone.
@@ -259,6 +280,82 @@ private:
     std::size_t members_ = 0;
 };
 
+// The zlib framing (RFC 1950) around raw DEFLATE, as PDF and PNG use it: a header of two bytes
+// whose sum is checked modulo 31, the deflated body, and the Adler-32 of the output, big-endian,
+// checked. One stream only: bytes after its trailer are a refusal, and so is a preset dictionary,
+// which the framing allows but nothing we read uses.
+class Zlibbed : public Unpacking {
+public:
+    // Unpacks the next bytes, whichever part of the stream they belong to.
+    [[nodiscard]] Bytes fed(std::span<const std::byte> given) override {
+        Bytes made;
+
+        while (!given.empty()) {
+            if (part_ == Part::ended) throw damaged("Bytes follow the end of the zlib stream.");
+
+            if (part_ == Part::body) {
+                const std::size_t before = made.size();
+                const auto [taken, ended] = inflater_.inflated(given, made);
+
+                adler_ = mz_adler32(adler_, reinterpret_cast<const unsigned char*>(made.data() + before), made.size() - before);
+
+                given = given.subspan(taken);
+
+                if (ended) part_ = Part::trailer;
+
+                continue;
+            }
+
+            kept_.push_back(given.front());
+            given = given.subspan(1);
+
+            if (part_ == Part::header) headed();
+            else trailed();
+        }
+
+        return made;
+    }
+
+    // Whether the stream has ended with its checksum in.
+    [[nodiscard]] bool ended() const override { return part_ == Part::ended; }
+
+private:
+    enum class Part : std::uint8_t { header, body, trailer, ended };
+
+    // The kept byte at `where`, as a number.
+    [[nodiscard]] std::uint32_t at(std::size_t where) const { return std::to_integer<std::uint32_t>(kept_[where]); }
+
+    // Checks the two header bytes: DEFLATE with a window of at most 32 KiB, the check sum, no
+    // preset dictionary.
+    void headed() {
+        if (kept_.size() < 2) return;
+
+        if ((at(0) & 0x0F) != 8 || (at(0) >> 4) > 7) throw damaged("The zlib stream does not use DEFLATE.");
+        if ((at(0) * 256 + at(1)) % 31 != 0) throw damaged("The zlib header is damaged.");
+        if ((at(1) & 0x20) != 0) throw damaged("The zlib stream wants a preset dictionary.");
+
+        kept_.clear();
+        part_ = Part::body;
+    }
+
+    // Checks the Adler-32 once its four bytes are kept.
+    void trailed() {
+        if (kept_.size() < 4) return;
+
+        const std::uint32_t said = (at(0) << 24) | (at(1) << 16) | (at(2) << 8) | at(3);
+
+        if (said != static_cast<std::uint32_t>(adler_)) throw damaged("The zlib checksum does not match.");
+
+        kept_.clear();
+        part_ = Part::ended;
+    }
+
+    Inflater inflater_;
+    Part part_ = Part::header;
+    Bytes kept_;
+    mz_ulong adler_ = MZ_ADLER32_INIT;
+};
+
 // The unpacking seam on miniz.
 class Provider : public UnpackProvider {
 public:
@@ -268,6 +365,8 @@ public:
     // A new unpacking of the given packing.
     [[nodiscard]] std::unique_ptr<Unpacking> started(Packing which) override {
         if (which == Packing::deflate) return std::make_unique<Deflated>();
+
+        if (which == Packing::zlib) return std::make_unique<Zlibbed>();
 
         return std::make_unique<Gzipped>();
     }

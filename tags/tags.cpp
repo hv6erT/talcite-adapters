@@ -49,8 +49,9 @@ namespace {
 
 // Reads the whole file into `out`: ID3v2 and a leading APE tag first, then the container recognized
 // by its magic bytes, which decides whether the trailing tags are read and where the stream ends.
-// Describing a file and handing out a picture both go through here.
-void gathered(meta::Reader& from, Gathered& out) {
+// Describing a file and handing out a picture both go through here. PDF is looked for after every
+// other signature and before MPEG audio, which has none: readers allow junk before "%PDF-".
+void gathered(meta::Reader& from, Gathered& out, const Seam<UnpackProvider>& unpacking) {
     Walk walk{from};
 
     const bool tagged = id3v2_at(walk);
@@ -101,6 +102,8 @@ void gathered(meta::Reader& from, Gathered& out) {
         return;
     }
 
+    if (!tagged && pdf_ahead(from)) return pdf_document(from, out, unpacking);
+
     // MPEG audio has no signature, so we look for frames, and only when there are some (or an ID3v2
     // tag stood before the content) do the trailing tags belong to this file. They have to be read
     // earlier, though, because they mark the end of the stream, so they are collected aside and
@@ -129,6 +132,9 @@ void gathered(meta::Reader& from, Gathered& out) {
 
 class Adapter final : public MetaProvider {
 public:
+    // The provider, with the unpacking seam for compressed PDF streams.
+    explicit Adapter(Seam<UnpackProvider> unpacking) : unpacking_(std::move(unpacking)) {}
+
     // The name of this provider, as talcite shows it.
     [[nodiscard]] std::string_view name() const override { return "talcite tags"; }
 
@@ -138,7 +144,7 @@ public:
     [[nodiscard]] std::string describe(meta::Reader& from, meta::Description& into) override {
         Gathered out{into};
 
-        gathered(from, out);
+        gathered(from, out, unpacking_);
 
         if (into.streams.empty() && !out.codec.empty()) {
             meta::Stream sound;
@@ -162,7 +168,7 @@ public:
         meta::Description seen;
         Gathered out{seen, which, &into};
 
-        gathered(from, out);
+        gathered(from, out, unpacking_);
 
         if (!out.refused.empty()) return out.refused;
 
@@ -170,11 +176,15 @@ public:
 
         return {};
     }
+
+private:
+    Seam<UnpackProvider> unpacking_;
 };
 
 }
 
-// The provider to bind to talcite's `MetaProvider` seam.
-std::shared_ptr<MetaProvider> provider() { return std::make_shared<Adapter>(); }
+// The provider to bind to talcite's `MetaProvider` seam. The unpacking seam opens compressed PDF
+// streams; an unbound one leaves them shut, and a PDF of PDF 1.5 and later then says less.
+std::shared_ptr<MetaProvider> provider(Seam<UnpackProvider> unpacking) { return std::make_shared<Adapter>(std::move(unpacking)); }
 
 }

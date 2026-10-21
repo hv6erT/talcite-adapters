@@ -20,8 +20,8 @@ nothing it does not use.
 | `ADAPTERS_NLOHMANN` | `talcite-nlohmann` | `nlohmann::codec()` | JSON (`Codec<json::Value>`) | any |
 | `ADAPTERS_STB` | `talcite-stb` | `stb::provider()` | PNG, JPEG, BMP and GIF images (`ImageProvider`) | any |
 | `ADAPTERS_GIF` | `talcite-gif` | `gif::provider()` | GIF decoded frame by frame (`ImageProvider`) | any |
-| `ADAPTERS_TAGS` | `talcite-tags` | `tags::provider()` | embedded tags of audio files (`MetaProvider`) | any |
-| `ADAPTERS_MINIZ` | `talcite-miniz` | `miniz::provider()` | unpacking gzip and raw DEFLATE in pieces (`UnpackProvider`) | any |
+| `ADAPTERS_TAGS` | `talcite-tags` | `tags::provider(unpacking)` | embedded tags of audio files and the structure of PDF documents (`MetaProvider`) | any |
+| `ADAPTERS_MINIZ` | `talcite-miniz` | `miniz::provider()` | unpacking gzip, zlib and raw DEFLATE in pieces (`UnpackProvider`) | any |
 
 All functions are in the namespace `talcite::adapters`. Notes:
 

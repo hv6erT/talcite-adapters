@@ -80,7 +80,7 @@ private:
     Memory from{given};
     meta::Description made;
 
-    ought(adapters::tags::provider()->describe(from, made).empty());
+    ought(adapters::tags::provider({})->describe(from, made).empty());
 
     return made;
 }
@@ -125,7 +125,7 @@ struct Got {
     Memory from{given};
     Got made;
 
-    made.said = adapters::tags::provider()->picture(from, which, made.bytes);
+    made.said = adapters::tags::provider({})->picture(from, which, made.bytes);
 
     return made;
 }
@@ -1202,7 +1202,7 @@ TRIAL("Tags: every truncation and every flipped byte of the sample files") {
             Memory from{one};
             meta::Description got;
 
-            ought(adapters::tags::provider()->describe(from, got).empty());
+            ought(adapters::tags::provider({})->describe(from, got).empty());
 
             for (std::size_t which = 0; which < got.pictures.size(); ++which) {
                 const Got picture = pictured(one, which);
@@ -1231,7 +1231,7 @@ TRIAL("Tags: the whole way through a file on disk and the seam") {
 
     std::ofstream{file, std::ios::binary}.write(reinterpret_cast<const char*>(raw.data()), static_cast<std::streamsize>(raw.size()));
 
-    const Seam<MetaProvider> meta{adapters::tags::provider()};
+    const Seam<MetaProvider> meta{adapters::tags::provider({})};
 
     same(std::string{meta.provider().name()}, std::string{"talcite tags"});
     ought(meta.described(file).get() == described(raw));
