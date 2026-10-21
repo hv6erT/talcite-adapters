@@ -18,10 +18,10 @@
 
 // The structure of a PDF file (ISO 32000-2, 7.5 and 7.7), read for the description of a document:
 // the version, the pages and their sizes, which pages carry text, the fonts and whether they are
-// embedded, links, bookmarks, a form, the protection and the fields of the document information
-// dictionary. Nothing is rendered: content streams are never interpreted, fonts and images never
-// decoded, scripts never looked at. That is where the dangerous parts of PDF readers are, and
-// none of it is needed to say what a document is.
+// embedded, links, bookmarks, a form and the fields of the document information dictionary, or that
+// the file is encrypted. Nothing is rendered: content streams are never interpreted, fonts and
+// images never decoded, scripts never looked at. That is where the dangerous parts of PDF readers
+// are, and none of it is needed to say what a document is.
 //
 // The way through the file: the header gives the version and where the file starts (writers put
 // junk before it, and then offsets may count from the header); "startxref" at the end gives the
@@ -43,9 +43,9 @@
 // (miniz in twa) in pieces of `piece` bytes, so a small stream that unpacks to gigabytes stops at
 // the limit, after at most one piece's worth of output past it.
 //
-// Encrypted files (step one): strings and streams are encrypted, so the information dictionary and
-// object streams cannot be read, but the structure outside them can: the pages of a file without
-// object streams, and the permissions, which stand in the clear (`Protection`).
+// An encrypted file says that it is encrypted, and its version, and nothing more: its strings and
+// streams are encrypted, so whatever could still be read of it would be a part, different from
+// file to file. Hubert's decision: encrypted files are not opened.
 namespace talcite::adapters::tags {
 
 namespace {
@@ -335,8 +335,6 @@ private:
 
     // Whether the file is encrypted: its trailer names an encryption dictionary.
     [[nodiscard]] bool sealed() const { return trailer_.find("Encrypt") != nullptr; }
-
-    void protection();
 
     void paged(const Object& root);
 
@@ -1156,28 +1154,6 @@ std::optional<Bytes> File::inflated(const Bytes& packed) {
     return made;
 }
 
-// The protection of an encrypted file: the permissions, which stand in the clear in `/P` (ISO
-// 32000-2, Table 22: bit 3 printing, bit 4 changing, bit 5 copying). The content is not opened yet.
-void File::protection() {
-    const Object* encrypt = trailer_.find("Encrypt");
-
-    if (encrypt == nullptr) return;
-
-    meta::Protection made;
-
-    if (const Dict* dict = pdf::dict_of(resolved(*encrypt))) {
-        if (const std::optional<std::int64_t> said = pdf::integer_of(resolved(dict->find("P")))) {
-            const auto bits = static_cast<std::uint32_t>(static_cast<std::uint64_t>(*said) & 0xFFFFFFFFu);
-
-            made.printing = (bits & 4u) != 0;
-            made.changing = (bits & 8u) != 0;
-            made.copying = (bits & 16u) != 0;
-        }
-    }
-
-    document_.protection = made;
-}
-
 // Walks the page tree from its root, depth first in document order, carrying down what pages
 // inherit. A node met twice is a loop and marks the file damaged; a node with neither kids nor a
 // type is taken as a page, as readers do.
@@ -1436,11 +1412,8 @@ void File::bookmarked(const Dict& catalog) {
 }
 
 // The fields of the document information dictionary, in file order, as text: dates stay as PDF
-// writes them ("D:20260302141137+01'00'"), because the meaning is the caller's. In an encrypted
-// file the strings are encrypted and are left out.
+// writes them ("D:20260302141137+01'00'"), because the meaning is the caller's.
 void File::informed() {
-    if (sealed()) return;
-
     const Dict* info = pdf::dict_of(resolved(trailer_.find("Info")));
 
     if (info == nullptr) return;
@@ -1453,8 +1426,9 @@ void File::informed() {
     }
 }
 
-// The whole reading: the header, the cross-reference (repaired when it fails), the catalog, the
-// pages, the bookmarks, the form, the protection and the information dictionary.
+// The whole reading: the header, the cross-reference (repaired when it fails), then for an
+// encrypted file only that it is, otherwise the catalog, the pages, the bookmarks, the form and the
+// information dictionary.
 void File::read() {
     out_.into.type = "application/pdf";
 
@@ -1463,6 +1437,15 @@ void File::read() {
     const std::optional<std::uintmax_t> start = started();
 
     if (!start || !chained(*start)) rebuild();
+
+    document_.version = version_;
+
+    if (sealed()) {
+        document_.encrypted = true;
+        out_.into.document = std::move(document_);
+
+        return;
+    }
 
     const Dict* catalog = pdf::dict_of(resolved(trailer_.find("Root")));
 
@@ -1473,9 +1456,6 @@ void File::read() {
     }
 
     settled_ = true;
-    document_.version = version_;
-
-    protection();
 
     if (catalog != nullptr) {
         if (const Name* said = pdf::name_of(resolved(catalog->find("Version")))) {

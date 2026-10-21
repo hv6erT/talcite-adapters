@@ -31,7 +31,7 @@ namespace {
 // bytes: a document of two pages from pdfTeX (PDF 1.5, object streams and a cross-reference stream
 // with the PNG predictor, fonts named but not embedded, two bookmarks, a link), one of three pages
 // from ReportLab (a classic table, three page sizes, a title in UTF-16) and the pdfTeX one
-// encrypted by qpdf with AES-256. Their pages, sizes, fonts, bookmarks, links, permissions and
+// encrypted by qpdf with AES-256. Their pages, sizes, fonts, bookmarks, links, encryption and
 // fields were matched against pdfinfo, pdffonts and pypdf once, outside the tests.
 //
 // The structures a trial needs one at a time (an incremental update, a hybrid file, a lying
@@ -489,8 +489,8 @@ constexpr std::string_view from_reportlab =
     "72744c61622067656e6572617465642050444620646f63756d656e74202d2d2064696765737420286f70656e736f75726365290a0a2f496e666f"
     "2038203020520a2f526f6f742037203020520a2f53697a652031350a3e3e0a7374617274787265660a323039310a2525454f460a";
 
-// The pdfTeX sample encrypted by qpdf 11 with AES-256 and an empty user password, printing allowed,
-// copying and changing not, object streams kept.
+// The pdfTeX sample encrypted by qpdf 11 with AES-256 and an empty user password, object streams
+// kept.
 constexpr std::string_view from_qpdf =
     "255044462d312e370a25bff7a2fe0a312030206f626a0a3c3c202f457874656e73696f6e73203c3c202f41444245203c3c202f42617365566572"
     "73696f6e202f312e37202f457874656e73696f6e4c6576656c2038203e3e203e3e202f4e616d657320333520302052202f4f70656e416374696f"
@@ -601,7 +601,7 @@ TRIAL("PDF: a pdfTeX file — object streams, a cross-reference stream, bookmark
     same(document.bookmarks, std::uint32_t{2});
     same(document.links, std::uint32_t{1});
     ought(!document.form);
-    ought(!document.protection);
+    ought(!document.encrypted);
     same(field_of(made, "Title"), std::optional<std::string>{"Próbka"});
     same(field_of(made, "Producer"), std::optional<std::string>{"pdfTeX-1.40.25"});
     same(field_of(made, "Trapped"), std::optional<std::string>{"False"});
@@ -628,23 +628,17 @@ TRIAL("PDF: a ReportLab file — a classic table, three page sizes, a title in U
     same(made.fields.size(), std::size_t{9});
 }
 
-// The encrypted sample: the permissions stand in the clear; the pages are inside encrypted object
-// streams and the information strings are encrypted, so neither is read in this step.
-TRIAL("PDF: an encrypted file — the permissions, and nothing from encrypted objects") {
+// The encrypted sample says that it is encrypted, and its version, and nothing more.
+TRIAL("PDF: an encrypted file says only that it is encrypted") {
     const meta::Description made = described(lump(from_qpdf));
-    const meta::Document document = document_of(made);
+
+    meta::Document wanted;
+
+    wanted.version = "1.7";
+    wanted.encrypted = true;
 
     ought(!made.damaged);
-    same(document.version, std::string{"1.7"});
-    ought(document.protection.has_value());
-
-    const meta::Protection protection = document.protection.value_or(meta::Protection{});
-
-    ought(!protection.opened);
-    ought(protection.printing);
-    ought(!protection.copying);
-    ought(!protection.changing);
-    same(document.pages, std::uint32_t{0});
+    same(document_of(made), wanted);
     ought(made.fields.empty());
 }
 
@@ -803,9 +797,9 @@ TRIAL("PDF: junk before the header shifts the offsets, and the file is whole") {
     same(document_of(made), filled_document());
 }
 
-// An encrypted file without object streams: the pages and fonts are read, the permissions come
-// from `/P` (here printing only), and the information strings, which are encrypted, are not.
-TRIAL("PDF: an encrypted file without object streams — pages, permissions, no information") {
+// An encrypted file without object streams, whose pages could be read, says no more than one with
+// them: that it is encrypted, and its version.
+TRIAL("PDF: an encrypted file without object streams says only that it is encrypted too") {
     Assembly one;
 
     filled(one);
@@ -813,9 +807,11 @@ TRIAL("PDF: an encrypted file without object streams — pages, permissions, no 
     (void)one.table(" /Root 1 0 R /Info 50 0 R /Encrypt 51 0 R");
 
     const meta::Description made = described(one.bytes());
-    meta::Document wanted = filled_document();
 
-    wanted.protection = meta::Protection{false, true, false, false};
+    meta::Document wanted;
+
+    wanted.version = "1.4";
+    wanted.encrypted = true;
 
     same(document_of(made), wanted);
     ought(made.fields.empty());
