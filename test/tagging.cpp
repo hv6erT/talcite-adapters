@@ -406,6 +406,24 @@ constexpr std::string_view mkv_file =
     "6d00d2bffe7ffffff8003d257cffff9fbfeffff8a3958103e8000039fffefffffff3ebfdffff3e3fffffe0a3958107d0"
     "000035fffefffffff3dbfffffe7a7fffffc01c53bb6b97bf84b5ba8900bb8fb38100b78af78101f18201b6f08109";
 
+// titled.mkv, 634 bytes: tiny.mkv again, written by ffmpeg with -metadata title="Gorączka", which
+// goes into the Title of Info.
+constexpr std::string_view mkv_titled =
+    "1a45dfa3a34286810142f7810142f2810442f381084282886d6174726f736b6142878104428581021853806701000000"
+    "00000246114d9b74c0bf845fb60cbc4dbb8b53ab841549a96653ac81a14dbb8b53ab841654ae6b53ac81d84dbb8c53ab"
+    "841254c36753ac8201694dbb8c53ab841c53bb6b53ac82022aec01000000000000530000000000000000000000000000"
+    "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    "0000000000000000000000000000000000000000001549a966b2bf84800b6d662ad7b1830f42407ba989476f72c48563"
+    "7a6b614d80844c6176665741844c61766644898840a77000000000001654ae6b408bbf84c4de2f9bae01000000000000"
+    "7cd7810173c58800000000000000019c810022b59c83756e6488810083810123e383843b9aca00868f565f4d532f5646"
+    "572f464f55524343e089b08110ba81109a810255ee8100ec0100000000000002000063a2a82800000010000000100000"
+    "00010018004646563100030000000000000000000000000000000000001254c367d4bf84cbcdb9bd7373cb63c08b63c5"
+    "88000000000000000167c89645a387454e434f4445524487894c617663206666763167c8a145a3884455524154494f4e"
+    "44879330303a30303a30332e303030303030303030001f43b675e3bf84d0123f80e78100a3aa81000080f4c75731a9e8"
+    "e97710017c70fda2086bb56a6d00d2bffe7ffffff8003d257cffff9fbfeffff8a3958103e8000039fffefffffff3ebfd"
+    "ffff3e3fffffe0a3958107d0000035fffefffffff3dbfffffe7a7fffffc01c53bb6b97bf847e8dd4e4bb8fb38100b78a"
+    "f78101f18201c2f08109";
+
 // tiny.mka, 873 bytes: a second and a half of FLAC silence, no video track.
 constexpr std::string_view mka_file =
     "1a45dfa3a34286810142f7810142f2810442f381084282886d6174726f736b6142878104428581021853806701000000"
@@ -1009,6 +1027,74 @@ TRIAL("Tags: Matroska and WebM — the duration from Info, the type from the tra
 
     same(webm.type, std::string{"video/webm"});
     ought(webm.properties.duration == std::chrono::milliseconds{2000});
+}
+
+namespace {
+
+// tiny.mkv with the given bytes as the Title of its Info, put together by hand: the Segment's size
+// becomes unknown (all ones), the Info gets a size of eight bytes, and the Title one of two bytes,
+// so a title of any length up to 16 KiB fits without moving anything else.
+[[nodiscard]] Bytes mkv_titled_as(std::string_view said) {
+    const Bytes file = lump(mkv_file);
+    constexpr std::size_t info = 213;
+    constexpr std::size_t inside = 38;
+
+    Bytes made(file.begin(), file.begin() + info + 4);
+
+    for (std::size_t at = 45; at < 52; ++at) made[at] = std::byte{0xFF};
+
+    const std::size_t content = inside + 4 + said.size();
+
+    made.push_back(std::byte{0x01});
+
+    for (int shift = 48; shift >= 0; shift -= 8) made.push_back(static_cast<std::byte>((content >> shift) & 0xFF));
+
+    for (const std::uint8_t one : {std::uint8_t{0x7B}, std::uint8_t{0xA9}, static_cast<std::uint8_t>(0x40 | (said.size() >> 8)),
+                                   static_cast<std::uint8_t>(said.size() & 0xFF)})
+        made.push_back(static_cast<std::byte>(one));
+
+    for (const char one : said) made.push_back(static_cast<std::byte>(one));
+
+    made.insert(made.end(), file.begin() + info + 5, file.end());
+
+    return made;
+}
+
+}
+
+// The title of the whole file stands in Info, where ffmpeg puts -metadata title and MakeMKV the
+// name of the disc's title: it becomes the field TITLE of the Matroska scheme.
+TRIAL("Tags: Matroska — the title from Info") {
+    const meta::Description got = described(lump(mkv_titled));
+
+    same(got.type, std::string{"video/x-matroska"});
+    ought(got.properties.duration == std::chrono::milliseconds{3000});
+    ought(got.fields == std::vector<meta::Field>{text(Scheme::matroska, "TITLE", "Gor\xC4\x85""czka")});
+    ought(!got.damaged);
+}
+
+// A title is UTF-8 without the NULs that pad it, at most 256 bytes: a longer one is cut before the
+// character the limit falls in, a whole character at the limit stays, a broken byte becomes the
+// replacement character, and an empty title is no field.
+TRIAL("Tags: Matroska — a title cut at a character, padded, broken or empty") {
+    const auto title = [](std::string_view said) {
+        const meta::Description got = described(mkv_titled_as(said));
+
+        ought(got.properties.duration == std::chrono::milliseconds{3000});
+
+        return got.fields.empty() ? std::string{"(none)"} : std::get<std::string>(got.fields.front().value);
+    };
+
+    std::string wide;
+
+    for (int at = 0; at < 150; ++at) wide += "\xC4\x85";
+
+    same(title("Heat"), std::string{"Heat"});
+    same(title(wide), wide.substr(0, 256));
+    same(title("a" + wide), "a" + wide.substr(0, 254));
+    same(title(std::string_view{"Heat\0\0", 6}), std::string{"Heat"});
+    same(title("A\xFF"), std::string{"A\xEF\xBF\xBD"});
+    same(title(""), std::string{"(none)"});
 }
 
 // A live recording writes the size of the Segment as unknown (all ones): the Segment then lasts to

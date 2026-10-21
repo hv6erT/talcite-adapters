@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -16,12 +17,13 @@
 // of its parent, which live recordings write for the Segment and the Clusters.
 //
 // Read here: the document type from the EBML header (matroska or webm), and from the Segment the
-// Info (the duration in units of the timestamp scale, by default a millisecond) and the Tracks:
+// Info (the duration in units of the timestamp scale, by default a millisecond, and the title of
+// the whole file, which MakeMKV and `mkvmerge --title` write, as the field TITLE) and the Tracks:
 // every track entry becomes a stream with its codec, language and name, a picture's size, bit
 // depth and transfer (PQ and HLG mean HDR), a sound's channels, sample rate and depth. Both stand
 // before the first Cluster in what mkvmerge and ffmpeg write, and the reading stops at the first
 // Cluster: past it come the frames, possibly gigabytes of them. The tags of the Tags element are
-// not read.
+// not read: writers put them after the Clusters, at the end of the file.
 namespace talcite::adapters::tags {
 
 namespace {
@@ -32,6 +34,7 @@ constexpr std::uint32_t segment = 0x18538067;
 constexpr std::uint32_t info = 0x1549A966;
 constexpr std::uint32_t timestamp_scale = 0x2AD7B1;
 constexpr std::uint32_t duration = 0x4489;
+constexpr std::uint32_t title = 0x7BA9;
 constexpr std::uint32_t tracks = 0x1654AE6B;
 constexpr std::uint32_t track_entry = 0xAE;
 constexpr std::uint32_t track_type = 0x83;
@@ -51,6 +54,9 @@ constexpr std::uint32_t sampling_frequency = 0xB5;
 constexpr std::uint32_t channels = 0x9F;
 constexpr std::uint32_t bit_depth = 0x6264;
 constexpr std::uint32_t cluster = 0x1F43B675;
+
+// How many bytes of a string element are read; a longer one is cut at a character's boundary.
+constexpr std::size_t most_text = 256;
 
 // The default timestamp scale: nanoseconds per unit of the duration, so a unit is a millisecond.
 constexpr std::uint64_t millisecond = 1'000'000;
@@ -168,7 +174,30 @@ struct Seen {
     bool audio = false;
 };
 
-// The Info element: the timestamp scale and the duration in its units.
+// A string element (ASCII or UTF-8) as UTF-8, without the NULs that may pad it, at most `most_text`
+// bytes of it: a longer one is cut before the character the limit falls in, and a broken sequence
+// becomes the replacement character (`utf8`).
+[[nodiscard]] std::string text_of(Walk& body) {
+    const bool cut = body.left() > most_text;
+    std::string made = body.chars(static_cast<std::size_t>(std::min<std::uintmax_t>(body.left(), most_text)));
+
+    if (cut) {
+        std::size_t lead = made.size();
+
+        while (lead > 0 && (static_cast<unsigned char>(made[lead - 1]) & 0xC0) == 0x80) --lead;
+
+        if (lead > 0) {
+            const auto first = static_cast<unsigned char>(made[lead - 1]);
+            const std::size_t length = (first & 0xE0) == 0xC0 ? 2 : (first & 0xF0) == 0xE0 ? 3 : (first & 0xF8) == 0xF0 ? 4 : 1;
+
+            if (made.size() - (lead - 1) < length) made.resize(lead - 1);
+        }
+    }
+
+    return utf8(std::as_bytes(std::span{made.data(), made.size()}));
+}
+
+// The Info element: the timestamp scale, the duration in its units and the title.
 void info_read(Walk& body, Seen& seen, Gathered& out) {
     seen.info = true;
 
@@ -177,17 +206,10 @@ void info_read(Walk& body, Seen& seen, Gathered& out) {
             if (const std::optional<std::uint64_t> scale = unsigned_of(one->body); scale && *scale > 0) seen.scale = *scale;
         } else if (one->id == duration) {
             seen.duration = float_of(one->body);
+        } else if (one->id == title) {
+            if (std::string said = text_of(one->body); !said.empty()) out.field(meta::Scheme::matroska, "TITLE", std::move(said));
         }
     }
-}
-
-// A string element (ASCII or UTF-8), at most 256 bytes, without the NULs that may pad it.
-[[nodiscard]] std::string text_of(Walk& body) {
-    std::string made = body.chars(static_cast<std::size_t>(std::min<std::uintmax_t>(body.left(), 256)));
-
-    while (!made.empty() && made.back() == '\0') made.pop_back();
-
-    return made;
 }
 
 // The codec of a CodecID, in the short names of the meta streams; an id not listed stays as the
