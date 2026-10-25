@@ -50,11 +50,17 @@ namespace talcite::adapters::cng {
 // had AES-GCM since Vista, so there is no fallback for it: a system without it gets "This Windows
 // has no AES-GCM.".
 //
-// Byte order: CNG keeps curve coordinates most significant byte first, including the u coordinate
-// of curve 25519, while RFC 7748 writes it least significant byte first, so public and private keys
-// are reversed at the boundary, in both directions. CNG returns the secret from
-// `BCRYPT_KDF_RAW_SECRET` least significant byte first, which is already the RFC order. The RFC 7748
-// vectors in the adapter trials check this, under Windows only, since under Wine the fallback runs.
+// Byte order: for curve 25519 CNG keeps the u coordinate and the scalar in key blobs least
+// significant byte first, as RFC 7748 writes them, so keys cross the boundary unchanged. The secret
+// from `BCRYPT_KDF_RAW_SECRET` comes the other way round, most significant byte first, and is
+// reversed into the RFC order. The RFC 7748 vectors in the adapter trials check both, under
+// Windows only, since under Wine the fallback runs.
+//
+// What CNG checks: a private key must be clamped, and with the default validation the public key
+// in its blob must belong to it; a peer's u must be below p, and newer Windows (from build 26100)
+// also refuses a u outside the prime-order subgroup. RFC 7748 defines X25519 for every u, so a
+// peer's key is reduced modulo p and imported without validation; a low-order point still gives the
+// zero secret, which is refused.
 namespace {
 
 constexpr std::size_t wide = 32;
@@ -117,12 +123,31 @@ PUCHAR raw(Bytes& one) { return reinterpret_cast<PUCHAR>(one.data()); }
 // the const is cast away.
 PUCHAR raw(const Bytes& one) { return reinterpret_cast<PUCHAR>(const_cast<std::byte*>(one.data())); }
 
-// The bytes in reverse order. Converts a curve coordinate between the RFC 7748 order (least
-// significant byte first) and the CNG order (most significant byte first), in either direction.
+// The bytes in reverse order: the secret from `BCRYPT_KDF_RAW_SECRET` into the RFC 7748 order.
 Bytes turned(Bytes one) {
     std::reverse(one.begin(), one.end());
 
     return one;
+}
+
+// A peer's u as CNG takes it: bit 255 cleared, as RFC 7748 says to ignore it, and a value from p to
+// 2²⁵⁵ − 1 reduced modulo p = 2²⁵⁵ − 19, which leaves only its lowest byte, less 0xed.
+Bytes canonical(Bytes u) {
+    u.back() &= std::byte{0x7f};
+
+    const bool past = u.back() == std::byte{0x7f} &&
+                      std::all_of(u.begin() + 1, u.end() - 1, [](std::byte one) { return one == std::byte{0xff}; }) &&
+                      std::to_integer<unsigned>(u.front()) >= 0xedU;
+
+    if (past) {
+        const auto low = static_cast<std::byte>(std::to_integer<unsigned>(u.front()) - 0xedU);
+
+        std::fill(u.begin(), u.end(), std::byte{0});
+
+        u.front() = low;
+    }
+
+    return u;
 }
 
 struct Key {
@@ -159,8 +184,8 @@ struct Secret {
     }
 };
 
-// Key blob: a header, then X and Y (and d for a private key), 32 bytes each. Curve 25519 has only
-// the u coordinate; it takes the place of X, and Y is zeros.
+// Key blob: a header, then X and Y (and d for a private key), 32 bytes each, in the RFC 7748 order.
+// Curve 25519 has only the u coordinate; it takes the place of X, and Y is zeros.
 Bytes blob(ULONG magic, const Bytes& u, const Bytes* secret) {
     BCRYPT_ECCKEY_BLOB head{};
 
@@ -171,15 +196,9 @@ Bytes blob(ULONG magic, const Bytes& u, const Bytes* secret) {
 
     std::memcpy(made.data(), &head, sizeof head);
 
-    const Bytes x = turned(u);
+    std::memcpy(made.data() + sizeof head, u.data(), wide);
 
-    std::memcpy(made.data() + sizeof head, x.data(), wide);
-
-    if (secret != nullptr) {
-        const Bytes d = turned(*secret);
-
-        std::memcpy(made.data() + sizeof head + 2 * wide, d.data(), wide);
-    }
+    if (secret != nullptr) std::memcpy(made.data() + sizeof head + 2 * wide, secret->data(), wide);
 
     return made;
 }
@@ -189,7 +208,7 @@ public:
     explicit Mine(BCRYPT_KEY_HANDLE key) : key_(key) {}
 
     // Our public key in the RFC 7748 byte order: CNG exports it as a public blob, from which the X
-    // coordinate (the u coordinate) is cut out and reversed. Throws when CNG cannot export it.
+    // coordinate (the u coordinate) is cut out as it stands. Throws when CNG cannot export it.
     [[nodiscard]] Bytes mine() const override {
         ULONG much = 0;
 
@@ -202,8 +221,8 @@ public:
             much < sizeof(BCRYPT_ECCKEY_BLOB) + wide)
             throw Trouble{"Cannot read the X25519 public key."};
 
-        return turned(Bytes(made.begin() + sizeof(BCRYPT_ECCKEY_BLOB),
-                            made.begin() + static_cast<std::ptrdiff_t>(sizeof(BCRYPT_ECCKEY_BLOB) + wide)));
+        return Bytes(made.begin() + sizeof(BCRYPT_ECCKEY_BLOB),
+                     made.begin() + static_cast<std::ptrdiff_t>(sizeof(BCRYPT_ECCKEY_BLOB) + wide));
     }
 
     // The secret shared with the peer whose public key is `theirs` (32 bytes, RFC order). Returns
@@ -212,17 +231,12 @@ public:
     [[nodiscard]] std::optional<Bytes> shared(const Bytes& theirs) const override {
         if (theirs.size() != wide) return std::nullopt;
 
-        // RFC 7748 says to ignore the most significant bit of u; CNG might count it in the number.
-        Bytes u = theirs;
-
-        u.back() &= std::byte{0x7f};
-
-        Bytes given = blob(BCRYPT_ECDH_PUBLIC_GENERIC_MAGIC, u, nullptr);
+        Bytes given = blob(BCRYPT_ECDH_PUBLIC_GENERIC_MAGIC, canonical(theirs), nullptr);
 
         Key peer;
 
         if (::BCryptImportKeyPair(agreeing(), nullptr, BCRYPT_ECCPUBLIC_BLOB, &peer.handle, raw(given),
-                                  static_cast<ULONG>(given.size()), 0) < 0)
+                                  static_cast<ULONG>(given.size()), BCRYPT_NO_KEY_VALIDATION) < 0)
             return std::nullopt;
 
         Secret secret;
@@ -239,7 +253,7 @@ public:
 
         if (std::all_of(made.begin(), made.end(), [](std::byte one) { return one == std::byte{0}; })) return std::nullopt;
 
-        return made;
+        return turned(std::move(made));
     }
 
 private:
@@ -305,8 +319,9 @@ public:
         return std::make_unique<Mine>(made);
     }
 
-    // A key given from outside (RFC vectors, restoring a key): with a private key CNG also wants the
-    // public one, so we first compute it with a temporary key, by multiplying the base point u = 9.
+    // A key given from outside (RFC vectors, restoring a key). CNG takes only a clamped scalar, and
+    // with it the public key, which talcite's ladder computes from the base point u = 9; CNG then
+    // checks that the two belong together.
     [[nodiscard]] std::unique_ptr<Agreement> agreement(const Bytes& secret) override {
         if (secret.size() != wide) throw Trouble{"An X25519 key has 32 bytes."};
 
@@ -318,29 +333,18 @@ public:
         clamped.back() &= std::byte{0x7f};
         clamped.back() |= std::byte{0x40};
 
-        const Bytes base = based();
+        Bytes whole = blob(BCRYPT_ECDH_PRIVATE_GENERIC_MAGIC, x25519(clamped, based()).value(), &clamped);
 
-        Bytes given = blob(BCRYPT_ECDH_PRIVATE_GENERIC_MAGIC, base, &clamped);
-
-        BCRYPT_KEY_HANDLE first = nullptr;
-
-        if (::BCryptImportKeyPair(agreeing(), nullptr, BCRYPT_ECCPRIVATE_BLOB, &first, raw(given),
-                                  static_cast<ULONG>(given.size()), BCRYPT_NO_KEY_VALIDATION) < 0)
-            throw Trouble{"Cannot take the X25519 key."};
-
-        const Mine probe{first};
-
-        const std::optional<Bytes> public_key = probe.shared(base);
-
-        if (!public_key) throw Trouble{"Cannot take the X25519 key."};
-
-        Bytes whole = blob(BCRYPT_ECDH_PRIVATE_GENERIC_MAGIC, *public_key, &clamped);
+        ::SecureZeroMemory(clamped.data(), clamped.size());
 
         BCRYPT_KEY_HANDLE made = nullptr;
 
-        if (::BCryptImportKeyPair(agreeing(), nullptr, BCRYPT_ECCPRIVATE_BLOB, &made, raw(whole),
-                                  static_cast<ULONG>(whole.size()), 0) < 0)
-            throw Trouble{"Cannot take the X25519 key."};
+        const bool taken = ::BCryptImportKeyPair(agreeing(), nullptr, BCRYPT_ECCPRIVATE_BLOB, &made, raw(whole),
+                                                 static_cast<ULONG>(whole.size()), 0) >= 0;
+
+        ::SecureZeroMemory(whole.data(), whole.size());
+
+        if (!taken) throw Trouble{"Cannot take the X25519 key."};
 
         return std::make_unique<Mine>(made);
     }
