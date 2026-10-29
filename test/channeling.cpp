@@ -965,7 +965,11 @@ TRIAL("Schannel: a protocol_version alert means no common ciphers") {
 
     (void)one.client->pull();
 
-    ought(told(*one.client, wine() ? "The handshake failed (status 0x80090304)." : "The handshake failed (status 0x80090326)."));
+    const std::string wanted = wine() ? "The handshake failed (status 0x80090304)." : "The handshake failed (status 0x80090326).";
+
+    // On a miss the whole message goes into the verdict, so that a system answering with another
+    // status shows which one.
+    if (!told(*one.client, wanted)) same(one.client->error(), wanted);
     same(one.client->why(), alerted());
 }
 
