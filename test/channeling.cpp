@@ -954,7 +954,9 @@ TRIAL("Schannel: a server refusal in the middle of the handshake") {
 }
 
 // A server with no common version answers with a protocol_version alert; it is the same refusal:
-// the system does not know what the server wants.
+// the system does not know what the server wants. Windows 11 says so with
+// SEC_E_UNSUPPORTED_FUNCTION (0x80090302, verify.py 30.10), older systems with
+// SEC_E_ILLEGAL_MESSAGE, as for handshake_failure.
 TRIAL("Schannel: a protocol_version alert means no common ciphers") {
     const Pair one = paired(trusting(), serving());
 
@@ -966,10 +968,11 @@ TRIAL("Schannel: a protocol_version alert means no common ciphers") {
     (void)one.client->pull();
 
     const std::string wanted = wine() ? "The handshake failed (status 0x80090304)." : "The handshake failed (status 0x80090326).";
+    const std::string newer = "The handshake failed (status 0x80090302).";
 
-    // On a miss the whole message goes into the verdict, so that a system answering with another
-    // status shows which one.
-    if (!told(*one.client, wanted)) same(one.client->error(), wanted);
+    // On a miss the whole message goes into the verdict, so that a system answering with yet
+    // another status shows which one.
+    if (!told(*one.client, wanted) && !told(*one.client, newer)) same(one.client->error(), wanted);
     same(one.client->why(), alerted());
 }
 

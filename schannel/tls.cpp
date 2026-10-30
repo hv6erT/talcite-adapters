@@ -73,10 +73,12 @@ std::string described(std::string_view what, SECURITY_STATUS status) {
 // The reason for a handshake refusal, from a Schannel code. Certificates are checked by us
 // (`verified`), so the handshake reports only trouble with the exchange itself. Schannel states a
 // missing common version or cipher suite directly (SEC_E_ALGORITHM_MISMATCH,
-// SEC_E_UNSUPPORTED_FUNCTION); a server that found none answers with a handshake_failure or
-// protocol_version alert, which comes back as SEC_E_ILLEGAL_MESSAGE. That is how Windows 7 usually
-// ends up with a server that wants ciphers the system does not have. The same code comes from
-// talking to something that does not speak TLS at all; the servers the program asks do speak it.
+// SEC_E_UNSUPPORTED_FUNCTION); a server that found none answers with a handshake_failure alert,
+// which comes back as SEC_E_ILLEGAL_MESSAGE, or a protocol_version alert, which Windows 11 gives
+// as SEC_E_UNSUPPORTED_FUNCTION and older systems as SEC_E_ILLEGAL_MESSAGE. That is how Windows 7
+// usually ends up with a server that wants ciphers the system does not have. The same code comes
+// from talking to something that does not speak TLS at all; the servers the program asks do speak
+// it.
 net::TlsTrouble::Why refusal(SECURITY_STATUS status) {
     if (status == SEC_E_ALGORITHM_MISMATCH || status == SEC_E_UNSUPPORTED_FUNCTION || status == SEC_E_ILLEGAL_MESSAGE)
         return net::TlsTrouble::Why::ciphers;
