@@ -17,9 +17,9 @@ if(ADAPTERS_TAGS)
   list(APPEND ADAPTERS_TEST_SOURCES tagging.cpp)
 endif()
 
-# Unpacking gzip and DEFLATE: the miniz adapter.
+# Unpacking gzip and DEFLATE: the miniz adapter, alone and under talcite's archives.
 if(ADAPTERS_MINIZ)
-  list(APPEND ADAPTERS_TEST_SOURCES unpacking.cpp)
+  list(APPEND ADAPTERS_TEST_SOURCES unpacking.cpp archiving.cpp)
 endif()
 
 # PDF documents through the tag parser, with miniz unpacking their streams, as twa binds them.
