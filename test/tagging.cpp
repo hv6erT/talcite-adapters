@@ -1043,7 +1043,7 @@ namespace {
 
     for (std::size_t at = 45; at < 52; ++at) made[at] = std::byte{0xFF};
 
-    const std::size_t content = inside + 4 + said.size();
+    const std::uint64_t content = inside + 4 + said.size();
 
     made.push_back(std::byte{0x01});
 
