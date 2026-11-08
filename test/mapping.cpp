@@ -1,4 +1,4 @@
-#include "proving.hpp"
+#include "tal/testing.hpp"
 
 #include <chrono>
 #include <cstddef>
@@ -174,12 +174,12 @@ TRIAL("Router: UPnP on real XML — the service, error 718, the external address
 
     Desk first = accepted(gate);
 
-    ought(first.asked().rfind("POST /ctl/IPConn HTTP/1.1\r\n", 0) == 0);
+    OUGHT(first.asked().rfind("POST /ctl/IPConn HTTP/1.1\r\n", 0) == 0);
     first.answered(500, conflict);
 
     Desk second = accepted(gate);
 
-    ought(second.asked().find("<NewExternalPort>4000</NewExternalPort>") == std::string::npos);
+    OUGHT(second.asked().find("<NewExternalPort>4000</NewExternalPort>") == std::string::npos);
     second.answered(200, added);
 
     Desk asking = accepted(gate);
@@ -189,9 +189,9 @@ TRIAL("Router: UPnP on real XML — the service, error 718, the external address
 
     const net::Opening one = std::move(opening).get();
 
-    ought(one.by == net::Opener::upnp);
-    same(one.outside.text(), std::string{"198.51.100.23"});
-    ought(one.outside.port() != 4000);
+    OUGHT(one.by == net::Opener::upnp);
+    SAME(one.outside.text(), std::string{"198.51.100.23"});
+    OUGHT(one.outside.port() != 4000);
 }
 
 // The description from a router is a stranger's text: a document nested deeper than the limit is
@@ -219,7 +219,7 @@ TRIAL("XML: nesting from a stranger has a limit") {
             refused = true;
         }
 
-        ought(refused);
+        OUGHT(refused);
     }
 
     bool deep = false;
@@ -230,5 +230,5 @@ TRIAL("XML: nesting from a stranger has a limit") {
         deep = true;
     }
 
-    ought(deep);
+    OUGHT(deep);
 }

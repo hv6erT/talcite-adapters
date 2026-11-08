@@ -1,4 +1,4 @@
-#include "proving.hpp"
+#include "tal/testing.hpp"
 
 #include <chrono>
 #include <cstddef>
@@ -197,7 +197,7 @@ TRIAL("GIF: a foreign format is refused with a message") {
         amiss = std::string{why.what()} == "Image provider refused: not a GIF";
     }
 
-    ought(amiss);
+    OUGHT(amiss);
 }
 
 // --- Still image -----------------------------------------------------------------------------
@@ -205,11 +205,11 @@ TRIAL("GIF: a foreign format is refused with a message") {
 TRIAL("GIF: a single pixel of a single color") {
     const Pixels one = images().decoded(lump(dot));
 
-    ought(one.held());
-    same(one.size().wide, 1);
-    same(one.size().high, 1);
-    same(one.stills().size(), std::size_t{1});
-    ought(at(one, 0, 0) == (Tone{9, 200, 30, 255}));
+    OUGHT(one.held());
+    SAME(one.size().wide, 1);
+    SAME(one.size().high, 1);
+    SAME(one.stills().size(), std::size_t{1});
+    OUGHT(at(one, 0, 0) == (Tone{9, 200, 30, 255}));
 }
 
 // The picture is a pattern: the color of a pixel is (x + y) % 4 from the palette black, red, green,
@@ -221,8 +221,8 @@ TRIAL("GIF: palette and pixel order") {
     constexpr Tone palette[4] = {
         {0, 0, 0, 255}, {255, 0, 0, 255}, {0, 255, 0, 255}, {0, 0, 255, 255}};
 
-    same(one.size().wide, 7);
-    same(one.size().high, 5);
+    SAME(one.size().wide, 7);
+    SAME(one.size().high, 5);
 
     bool held = true;
 
@@ -230,7 +230,7 @@ TRIAL("GIF: palette and pixel order") {
         for (int x = 0; x < 7; ++x)
             held = held && at(one, x, y) == palette[(x + y) % 4];
 
-    ought(held);
+    OUGHT(held);
 }
 
 // The same picture written in two ways must come out the same. Interlacing arranges the rows in
@@ -240,16 +240,16 @@ TRIAL("GIF: interlacing gives the same picture as plain order") {
     const Pixels bare = images().decoded(lump(flat));
     const Pixels laced = images().decoded(lump(woven));
 
-    ought(bare.held() && laced.held());
-    same(bare.size().wide, laced.size().wide);
-    same(bare.size().high, laced.size().high);
+    OUGHT(bare.held() && laced.held());
+    SAME(bare.size().wide, laced.size().wide);
+    SAME(bare.size().high, laced.size().high);
 
     bool held = true;
 
     for (int y = 0; y < bare.size().high; ++y)
         for (int x = 0; x < bare.size().wide; ++x) held = held && at(bare, x, y) == at(laced, x, y);
 
-    ought(held);
+    OUGHT(held);
 }
 
 // Transparency comes out as alpha zero and meets the rest of the library: the mosaic turns such a
@@ -257,7 +257,7 @@ TRIAL("GIF: interlacing gives the same picture as plain order") {
 TRIAL("GIF: the transparent index gives alpha zero") {
     const Pixels one = images().decoded(lump(clear));
 
-    ought(one.held());
+    OUGHT(one.held());
 
     bool held = true;
 
@@ -268,7 +268,7 @@ TRIAL("GIF: the transparent index gives alpha zero") {
             held = held && at(one, x, y).alpha == (see ? 0 : 255);
         }
 
-    ought(held);
+    OUGHT(held);
 }
 
 // --- Animation ------------------------------------------------------------------------------
@@ -276,9 +276,9 @@ TRIAL("GIF: the transparent index gives alpha zero") {
 TRIAL("GIF: an animation gives all its frames") {
     const Pixels one = images().decoded(lump(leaving));
 
-    same(one.stills().size(), std::size_t{4});
-    same(one.size().wide, 16);
-    same(one.size().high, 12);
+    SAME(one.stills().size(), std::size_t{4});
+    SAME(one.size().wide, 16);
+    SAME(one.size().high, 12);
 }
 
 // We follow the world, not the letter. The standard reads zero as "as fast as possible", which
@@ -289,10 +289,10 @@ TRIAL("GIF: an animation gives all its frames") {
 TRIAL("GIF: zero and shortest delays become a hundred milliseconds") {
     const Pixels one = images().decoded(lump(leaving));
 
-    same(after(one, 0), 40LL);
-    same(after(one, 1), 100LL);
-    same(after(one, 2), 100LL);
-    same(after(one, 3), 120LL);
+    SAME(after(one, 0), 40LL);
+    SAME(after(one, 1), 100LL);
+    SAME(after(one, 2), 100LL);
+    SAME(after(one, 3), 120LL);
 }
 
 // The "leave" disposal does not touch the canvas, so a pixel painted once and not painted again
@@ -300,8 +300,8 @@ TRIAL("GIF: zero and shortest delays become a hundred milliseconds") {
 TRIAL("GIF: the leave disposal does not clear the canvas") {
     const Pixels one = images().decoded(lump(leaving));
 
-    ought(at(one, 0, 0, 0) == (Tone{255, 0, 0, 255}));
-    ought(at(one, 15, 11, 3) == (Tone{0, 0, 0, 255}));
+    OUGHT(at(one, 0, 0, 0) == (Tone{255, 0, 0, 255}));
+    OUGHT(at(one, 15, 11, 3) == (Tone{0, 0, 0, 255}));
 }
 
 // The "to background" disposal clears the rectangle of the previous frame, not the current one, and
@@ -310,9 +310,9 @@ TRIAL("GIF: the leave disposal does not clear the canvas") {
 TRIAL("GIF: the to-background disposal leaves transparency") {
     const Pixels one = images().decoded(lump(clearing));
 
-    ought(at(one, 1, 1, 0) == (Tone{255, 0, 0, 255}));
-    same(static_cast<int>(at(one, 1, 1, 3).alpha), 0);
-    ought(at(one, 10, 7, 3) == (Tone{255, 0, 0, 255}));
+    OUGHT(at(one, 1, 1, 0) == (Tone{255, 0, 0, 255}));
+    SAME(static_cast<int>(at(one, 1, 1, 3).alpha), 0);
+    OUGHT(at(one, 10, 7, 3) == (Tone{255, 0, 0, 255}));
 }
 
 // The "restore previous" disposal returns to the state before the frame. The first frame has no
@@ -320,17 +320,17 @@ TRIAL("GIF: the to-background disposal leaves transparency") {
 TRIAL("GIF: restore previous returns to an empty canvas") {
     const Pixels one = images().decoded(lump(backing));
 
-    ought(at(one, 15, 11, 0) == (Tone{0, 0, 0, 255}));
-    same(static_cast<int>(at(one, 15, 11, 1).alpha), 0);
-    ought(at(one, 4, 3, 1) == (Tone{0, 255, 0, 255}));
+    OUGHT(at(one, 15, 11, 0) == (Tone{0, 0, 0, 255}));
+    SAME(static_cast<int>(at(one, 15, 11, 1).alpha), 0);
+    OUGHT(at(one, 4, 3, 1) == (Tone{0, 255, 0, 255}));
 }
 
 // --- Budget and interruption ------------------------------------------------------------------
 
 TRIAL("GIF: asking for one frame stops unpacking the animation") {
-    same(images().decoded(lump(leaving), 1).stills().size(), std::size_t{1});
-    same(images().decoded(lump(leaving), 3).stills().size(), std::size_t{3});
-    same(images().decoded(lump(leaving), 9).stills().size(), std::size_t{4});
+    SAME(images().decoded(lump(leaving), 1).stills().size(), std::size_t{1});
+    SAME(images().decoded(lump(leaving), 3).stills().size(), std::size_t{3});
+    SAME(images().decoded(lump(leaving), 9).stills().size(), std::size_t{4});
 }
 
 // The streaming form hands over a frame and forgets it. False from the caller means "enough" and is
@@ -341,19 +341,19 @@ TRIAL("GIF: the stream can be interrupted at any moment") {
     images().decoded(lump(leaving), [&](const Bytes& canvas, ui::Size size, std::chrono::milliseconds) {
         ++seen;
 
-        same(size.wide, 16);
-        same(canvas.size(), std::size_t{16 * 12 * 4});
+        SAME(size.wide, 16);
+        SAME(canvas.size(), std::size_t{16 * 12 * 4});
 
         return seen < 2;
     });
 
-    same(seen, std::size_t{2});
+    SAME(seen, std::size_t{2});
 }
 
 TRIAL("GIF: a stream without an action does nothing") {
     images().decoded(lump(leaving), Taking{});
 
-    ought(true);
+    OUGHT(true);
 }
 
 // --- Refusals ----------------------------------------------------------------------------------
@@ -369,15 +369,15 @@ TRIAL("GIF: a canvas over the ceiling is refused") {
         amiss = std::string{why.what()} == "Image provider refused: the canvas is over the ceiling";
     }
 
-    ought(amiss);
+    OUGHT(amiss);
 }
 
 TRIAL("GIF: a header alone without an image gives no frame") {
-    ought(!images().decoded(lump("474946383961040004000000003b")).held());
+    OUGHT(!images().decoded(lump("474946383961040004000000003b")).held());
 }
 
 TRIAL("GIF: an unknown block ends reading instead of guessing on") {
-    ought(!images().decoded(lump("47494638396104000400000000ab")).held());
+    OUGHT(!images().decoded(lump("47494638396104000400000000ab")).held());
 }
 
 // A truncated file is not an empty file. A file manager also looks at files being copied and at
@@ -389,17 +389,17 @@ TRIAL("GIF: a truncated file gives as much of the picture as arrived") {
 
     const Pixels one = images().decoded(cut);
 
-    ought(one.held());
-    same(one.size().high, 5);
-    ought(at(one, 0, 3) == (Tone{0, 0, 255, 255}));
-    same(static_cast<int>(at(one, 0, 4).alpha), 0);
+    OUGHT(one.held());
+    SAME(one.size().high, 5);
+    OUGHT(at(one, 0, 3) == (Tone{0, 0, 255, 255}));
+    SAME(static_cast<int>(at(one, 0, 4).alpha), 0);
 }
 
 TRIAL("GIF: a cut before the image data gives no frame") {
     const Bytes whole = lump(plain);
     const Bytes cut{whole.begin(), whole.begin() + 20};
 
-    ought(!images().decoded(cut).held());
+    OUGHT(!images().decoded(cut).held());
 }
 
 // --- A whole real file ---------------------------------------------------------------------------
@@ -407,10 +407,10 @@ TRIAL("GIF: a cut before the image data gives no frame") {
 TRIAL("GIF: a real file from someone else's encoder is read in full") {
     const Pixels one = images().decoded(lump(proof));
 
-    ought(one.held());
-    same(one.size().wide, 48);
-    same(one.size().high, 32);
-    same(one.stills().size(), std::size_t{16});
+    OUGHT(one.held());
+    SAME(one.size().wide, 48);
+    SAME(one.size().high, 32);
+    SAME(one.stills().size(), std::size_t{16});
 }
 
 // The third and fifth frames have zero and one hundredth of a second written in the file; after the
@@ -426,7 +426,7 @@ TRIAL("GIF: the delays of a real file, with the clamp") {
 
     for (std::size_t at = 0; at < 16; ++at) held = held && after(one, at) == these[at];
 
-    ought(held);
+    OUGHT(held);
 }
 
 // A fingerprint of all frames, to the byte. Sixty-one thousand pixels of four bytes each, squeezed
@@ -446,7 +446,7 @@ TRIAL("GIF: a fingerprint of all frames of a real file") {
             hash *= 1099511628211ull;
         }
 
-    same(hash, 0xDD3730739D049EB1ull);
+    SAME(hash, 0xDD3730739D049EB1ull);
 }
 
 // A few pixels written out directly, so that a failing fingerprint has somewhere to start from.
@@ -455,8 +455,8 @@ TRIAL("GIF: selected pixels of a real file") {
 
     // The corner of the canvas: the first image does not reach that far, so the pixel stays
     // transparent.
-    same(static_cast<int>(at(one, 0, 0).alpha), 0);
+    SAME(static_cast<int>(at(one, 0, 0).alpha), 0);
 
     // A square in the top left corner, color number one from the palette.
-    ought(at(one, 4, 4) == (Tone{37, 71, 113, 255}));
+    OUGHT(at(one, 4, 4) == (Tone{37, 71, 113, 255}));
 }

@@ -1,4 +1,4 @@
-#include "proving.hpp"
+#include "tal/testing.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -80,7 +80,7 @@ private:
     Memory from{given};
     meta::Description made;
 
-    ought(adapters::tags::provider({})->describe(from, made).empty());
+    OUGHT(adapters::tags::provider({})->describe(from, made).empty());
 
     return made;
 }
@@ -96,7 +96,7 @@ private:
 
     for (std::size_t one = 0; one < nth && at != std::string::npos; ++one) at = made.find(from, at + 2);
 
-    ought(at != std::string::npos && at % 2 == 0);
+    OUGHT(at != std::string::npos && at % 2 == 0);
 
     if (at != std::string::npos) made.replace(at, from.size(), to);
 
@@ -742,31 +742,31 @@ using meta::Scheme;
 TRIAL("Tags: MP3 with ID3v2.4 — fields in file order, multiple values, a picture") {
     const meta::Description got = described(mp3_v24);
 
-    same(got.type, std::string{"audio/mpeg"});
-    ought(!got.damaged);
-    ought(got.fields == std::vector<meta::Field>{
+    SAME(got.type, std::string{"audio/mpeg"});
+    OUGHT(!got.damaged);
+    OUGHT(got.fields == std::vector<meta::Field>{
                             text(Scheme::id3v2, "TIT2", "Zażółć 日本 🎵"),
                             text(Scheme::id3v2, "TPE1", "Pierwszy"),
                             text(Scheme::id3v2, "TPE1", "Drugi"),
                             text(Scheme::id3v2, "TRCK", "5/12"),
                             text(Scheme::id3v2, "TXXX:MusicBrainz Album Id", "f5a3b2c1"),
                         });
-    ought(got.pictures == std::vector<meta::Picture>{{meta::Role::front, "image/png", "Przód", 69}});
+    OUGHT(got.pictures == std::vector<meta::Picture>{{meta::Role::front, "image/png", "Przód", 69}});
 
     // Three MPEG 2.5 frames of 576 samples each at 8 kHz.
-    ought(got.properties.duration == std::chrono::milliseconds{216});
-    ought(got.properties.rate == 8000u);
-    ought(got.properties.channels == std::uint16_t{1});
-    ought(!got.properties.depth);
-    ought(got.properties.bitrate == 8000u);
+    OUGHT(got.properties.duration == std::chrono::milliseconds{216});
+    OUGHT(got.properties.rate == 8000u);
+    OUGHT(got.properties.channels == std::uint16_t{1});
+    OUGHT(!got.properties.depth);
+    OUGHT(got.properties.bitrate == 8000u);
 }
 
 TRIAL("Tags: MP3 with ID3v2.3 in UTF-16, APEv2 and ID3v1.1 — three schemes in file order") {
     const meta::Description got = described(mp3_v23);
 
-    same(got.type, std::string{"audio/mpeg"});
-    ought(!got.damaged);
-    ought(got.fields == std::vector<meta::Field>{
+    SAME(got.type, std::string{"audio/mpeg"});
+    OUGHT(!got.damaged);
+    OUGHT(got.fields == std::vector<meta::Field>{
                             text(Scheme::id3v2, "TIT2", "Łódź 🎵"),
                             text(Scheme::id3v2, "TCON", "(13)Pop"),
                             text(Scheme::id3v2, "WOAR", "https://example.org/"),
@@ -783,58 +783,58 @@ TRIAL("Tags: MP3 with ID3v2.3 in UTF-16, APEv2 and ID3v1.1 — three schemes in 
                             number(Scheme::id3v1, "track", 7),
                             number(Scheme::id3v1, "genre", 13),
                         });
-    ought(got.pictures.empty());
+    OUGHT(got.pictures.empty());
 
     // No Xing header: a constant bitrate from the frame header, the duration from the size of the
     // stream without the tags.
-    ought(got.properties.duration == std::chrono::milliseconds{216});
-    ought(got.properties.bitrate == 8000u);
+    OUGHT(got.properties.duration == std::chrono::milliseconds{216});
+    OUGHT(got.properties.bitrate == 8000u);
 }
 
 TRIAL("Tags: FLAC — Vorbis keys in upper case, a back cover picture, bit depth from STREAMINFO") {
     const meta::Description got = described(flac_file);
 
-    same(got.type, std::string{"audio/flac"});
-    ought(!got.damaged);
-    ought(got.fields == std::vector<meta::Field>{
+    SAME(got.type, std::string{"audio/flac"});
+    OUGHT(!got.damaged);
+    OUGHT(got.fields == std::vector<meta::Field>{
                             text(Scheme::vorbis, "TITLE", "Ćma"),
                             text(Scheme::vorbis, "ARTIST", "X"),
                             text(Scheme::vorbis, "ARTIST", "Y"),
                         });
-    ought(got.pictures == std::vector<meta::Picture>{{meta::Role::back, "image/png", "tył", 69}});
-    ought(got.properties.duration == std::chrono::milliseconds{60});
-    ought(got.properties.rate == 8000u);
-    ought(got.properties.channels == std::uint16_t{1});
-    ought(got.properties.depth == std::uint16_t{16});
+    OUGHT(got.pictures == std::vector<meta::Picture>{{meta::Role::back, "image/png", "tył", 69}});
+    OUGHT(got.properties.duration == std::chrono::milliseconds{60});
+    OUGHT(got.properties.rate == 8000u);
+    OUGHT(got.properties.channels == std::uint16_t{1});
+    OUGHT(got.properties.depth == std::uint16_t{16});
 
     // The stream after the metadata, not the whole file, as mutagen does.
-    ought(got.properties.bitrate == 79466u);
+    OUGHT(got.properties.bitrate == 79466u);
 }
 
 TRIAL("Tags: Opus — comments from OpusTags, a picture from METADATA_BLOCK_PICTURE, duration without pre-skip") {
     const meta::Description got = described(opus_file);
 
-    same(got.type, std::string{"audio/ogg"});
-    ought(!got.damaged);
-    ought(got.fields == std::vector<meta::Field>{
+    SAME(got.type, std::string{"audio/ogg"});
+    OUGHT(!got.damaged);
+    OUGHT(got.fields == std::vector<meta::Field>{
                             text(Scheme::vorbis, "ENCODER", "Lavc libopus"),
                             text(Scheme::vorbis, "TITLE", "Opus"),
                         });
-    ought(got.pictures == std::vector<meta::Picture>{{meta::Role::front, "image/png", "", 69}});
-    ought(got.properties.duration == std::chrono::milliseconds{60});
-    ought(got.properties.rate == 48000u);
-    ought(got.properties.channels == std::uint16_t{1});
+    OUGHT(got.pictures == std::vector<meta::Picture>{{meta::Role::front, "image/png", "", 69}});
+    OUGHT(got.properties.duration == std::chrono::milliseconds{60});
+    OUGHT(got.properties.rate == 48000u);
+    OUGHT(got.properties.channels == std::uint16_t{1});
 
     // Without the header pages: with a picture in a comment they weigh more than the audio here.
-    ought(got.properties.bitrate == 12933u);
+    OUGHT(got.properties.bitrate == 12933u);
 }
 
 TRIAL("Tags: M4A — four-character keys, the trkn pair as a string, numbers, a custom field, a cover") {
     const meta::Description got = described(m4a_file);
 
-    same(got.type, std::string{"audio/mp4"});
-    ought(!got.damaged);
-    ought(got.fields == std::vector<meta::Field>{
+    SAME(got.type, std::string{"audio/mp4"});
+    OUGHT(!got.damaged);
+    OUGHT(got.fields == std::vector<meta::Field>{
                             text(Scheme::itunes, "©nam", "Tytuł"),
                             text(Scheme::itunes, "trkn", "5/12"),
                             number(Scheme::itunes, "cpil", 1),
@@ -842,42 +842,42 @@ TRIAL("Tags: M4A — four-character keys, the trkn pair as a string, numbers, a 
                             text(Scheme::itunes, "----:com.apple.iTunes:MusicBrainz Album Id", "f5a3b2c1"),
                             text(Scheme::itunes, "aART", "AA"),
                         });
-    ought(got.pictures == std::vector<meta::Picture>{{meta::Role::front, "image/png", "", 69}});
+    OUGHT(got.pictures == std::vector<meta::Picture>{{meta::Role::front, "image/png", "", 69}});
 
     // The duration from mvhd, without the 1024 AAC priming samples that mdhd counts.
-    ought(got.properties.duration == std::chrono::milliseconds{60});
-    ought(got.properties.rate == 8000u);
-    ought(got.properties.channels == std::uint16_t{1});
-    ought(!got.properties.depth);
-    ought(got.properties.bitrate == 18425u);
+    OUGHT(got.properties.duration == std::chrono::milliseconds{60});
+    OUGHT(got.properties.rate == 8000u);
+    OUGHT(got.properties.channels == std::uint16_t{1});
+    OUGHT(!got.properties.depth);
+    OUGHT(got.properties.bitrate == 18425u);
 }
 
 TRIAL("Tags: WavPack — APEv2 from the end and properties from the first block") {
     const meta::Description got = described(wavpack_file);
 
-    same(got.type, std::string{"audio/x-wavpack"});
-    ought(!got.damaged);
-    ought(got.fields == std::vector<meta::Field>{text(Scheme::ape, "TITLE", "WV")});
-    ought(got.properties.duration == std::chrono::milliseconds{60});
-    ought(got.properties.rate == 8000u);
-    ought(got.properties.channels == std::uint16_t{1});
-    ought(got.properties.depth == std::uint16_t{16});
-    ought(got.properties.bitrate == 61600u);
+    SAME(got.type, std::string{"audio/x-wavpack"});
+    OUGHT(!got.damaged);
+    OUGHT(got.fields == std::vector<meta::Field>{text(Scheme::ape, "TITLE", "WV")});
+    OUGHT(got.properties.duration == std::chrono::milliseconds{60});
+    OUGHT(got.properties.rate == 8000u);
+    OUGHT(got.properties.channels == std::uint16_t{1});
+    OUGHT(got.properties.depth == std::uint16_t{16});
+    OUGHT(got.properties.bitrate == 61600u);
 }
 
 TRIAL("Tags: picture bytes are the ones from the file, and a number outside the list is refused") {
     for (const std::string_view one : {mp3_v24, flac_file, opus_file, m4a_file}) {
         const Got first = pictured(lump(one), 0);
 
-        ought(first.said.empty());
-        ought(first.bytes == lump(dot));
+        OUGHT(first.said.empty());
+        OUGHT(first.bytes == lump(dot));
 
         const Got none = pictured(lump(one), 1);
 
-        same(none.said, std::string{"There is no such picture."});
+        SAME(none.said, std::string{"There is no such picture."});
     }
 
-    same(pictured(lump(mp3_v23), 0).said, std::string{"There is no such picture."});
+    SAME(pictured(lump(mp3_v23), 0).said, std::string{"There is no such picture."});
 }
 
 // ID3v2.2: three-letter frames, a three-byte size, a picture with a three-letter format instead of
@@ -886,22 +886,22 @@ TRIAL("Tags: picture bytes are the ones from the file, and a number outside the 
 TRIAL("Tags: ID3v2.2 in the 2.3 spelling, a picture with the PNG format, unknown content after the tag") {
     const meta::Description got = described(id3v22);
 
-    same(got.type, std::string{});
-    ought(!got.damaged);
-    ought(got.fields == std::vector<meta::Field>{
+    SAME(got.type, std::string{});
+    OUGHT(!got.damaged);
+    OUGHT(got.fields == std::vector<meta::Field>{
                             text(Scheme::id3v2, "TIT2", "Tytul"),
                             text(Scheme::id3v2, "TPE1", "Ąb"),
                             text(Scheme::id3v1, "title", "V1"),
                         });
-    ought(got.pictures == std::vector<meta::Picture>{{meta::Role::front, "image/png", "x", 8}});
-    ought(pictured(lump(id3v22), 0).bytes == lump("89504e470d0a1a0a"));
+    OUGHT(got.pictures == std::vector<meta::Picture>{{meta::Role::front, "image/png", "x", 8}});
+    OUGHT(pictured(lump(id3v22), 0).bytes == lump("89504e470d0a1a0a"));
 }
 
 // ID3v2.3 with unsynchronization of the whole tag: FF E0 in the title written as FF 00 E0.
 TRIAL("Tags: unsynchronization of a whole 2.3 tag is undone") {
     const meta::Description got = described(id3v23_unsync);
 
-    ought(got.fields == std::vector<meta::Field>{
+    OUGHT(got.fields == std::vector<meta::Field>{
                             text(Scheme::id3v2, "TIT2", "ÿà"),
                             text(Scheme::id3v2, "TPE1", "B"),
                         });
@@ -913,10 +913,10 @@ TRIAL("Tags: unsynchronization of a whole 2.3 tag is undone") {
 TRIAL("Tags: 2.4 sizes written as plain numbers instead of synchsafe") {
     const meta::Description got = described(id3v24_plain);
 
-    same(got.fields.size(), std::size_t{2});
-    ought(got.fields[0] == text(Scheme::id3v2, "TIT2", std::string(255, 'a')));
-    ought(got.fields[1] == text(Scheme::id3v2, "TPE1", "B"));
-    ought(!got.damaged);
+    SAME(got.fields.size(), std::size_t{2});
+    OUGHT(got.fields[0] == text(Scheme::id3v2, "TIT2", std::string(255, 'a')));
+    OUGHT(got.fields[1] == text(Scheme::id3v2, "TPE1", "B"));
+    OUGHT(!got.damaged);
 }
 
 // A compressed frame (flag 0x0008, zlib) is skipped without a damage mark, because the file is
@@ -926,8 +926,8 @@ TRIAL("Tags: 2.4 sizes written as plain numbers instead of synchsafe") {
 TRIAL("Tags: a compressed frame is skipped, an unsynchronized one with a length indicator is read") {
     const meta::Description got = described(id3v24_flags);
 
-    ought(!got.damaged);
-    ought(got.fields == std::vector<meta::Field>{
+    OUGHT(!got.damaged);
+    OUGHT(got.fields == std::vector<meta::Field>{
                             text(Scheme::id3v2, "TPE1", "ÿàx"),
                             text(Scheme::id3v2, "TALB", "Album"),
                             text(Scheme::id3v2, "TIT3", "Żx"),
@@ -940,8 +940,8 @@ TRIAL("Tags: a compressed frame is skipped, an unsynchronized one with a length 
 TRIAL("Tags: a truncated tag gives what there is and says the file is damaged") {
     const meta::Description got = described(id3v24_cut);
 
-    ought(got.damaged);
-    ought(got.fields == std::vector<meta::Field>{
+    OUGHT(got.damaged);
+    OUGHT(got.fields == std::vector<meta::Field>{
                             text(Scheme::id3v2, "TIT2", "Jeden"),
                             text(Scheme::id3v2, "TPE1", "Dwa"),
                         });
@@ -950,62 +950,62 @@ TRIAL("Tags: a truncated tag gives what there is and says the file is damaged") 
 TRIAL("Tags: APEv2 with a header after Monkey's Audio — picture type from bytes, role from parentheses") {
     const meta::Description got = described(mac_ape);
 
-    same(got.type, std::string{"audio/x-ape"});
-    ought(got.fields == std::vector<meta::Field>{text(Scheme::ape, "TITLE", "T")});
-    ought(got.pictures == std::vector<meta::Picture>{
+    SAME(got.type, std::string{"audio/x-ape"});
+    OUGHT(got.fields == std::vector<meta::Field>{text(Scheme::ape, "TITLE", "T")});
+    OUGHT(got.pictures == std::vector<meta::Picture>{
                               {meta::Role::front, "image/png", "f.png", 8},
                               {meta::Role::back, "image/jpeg", "b.jpg", 8},
                           });
-    ought(pictured(lump(mac_ape), 1).bytes == lump("ffd8ffe000104a46"));
+    OUGHT(pictured(lump(mac_ape), 1).bytes == lump("ffd8ffe000104a46"));
 }
 
 TRIAL("Tags: ID3v2 and APE pictures in one list, Lyrics3v2 does not hide APE") {
     const meta::Description got = described(mp3_both);
 
-    ought(!got.damaged);
-    ought(got.pictures == std::vector<meta::Picture>{
+    OUGHT(!got.damaged);
+    OUGHT(got.pictures == std::vector<meta::Picture>{
                               {meta::Role::front, "image/png", "Przód", 69},
                               {meta::Role::front, "image/png", "a.png", 8},
                           });
-    ought(got.fields.back() == text(Scheme::id3v1, "title", "Koniec"));
-    ought(pictured(lump(mp3_both), 0).bytes == lump(dot));
-    ought(pictured(lump(mp3_both), 1).bytes == lump("89504e470d0a1a0a"));
-    ought(got.properties.duration == std::chrono::milliseconds{216});
+    OUGHT(got.fields.back() == text(Scheme::id3v1, "title", "Koniec"));
+    OUGHT(pictured(lump(mp3_both), 0).bytes == lump(dot));
+    OUGHT(pictured(lump(mp3_both), 1).bytes == lump("89504e470d0a1a0a"));
+    OUGHT(got.properties.duration == std::chrono::milliseconds{216});
 }
 
 TRIAL("Tags: a frame header in garbage without a second frame after it is not the start of the stream") {
     const meta::Description got = described(mp3_junk);
 
-    ought(got.properties.rate == 8000u);
-    ought(got.properties.duration == std::chrono::milliseconds{216});
+    OUGHT(got.properties.rate == 8000u);
+    OUGHT(got.properties.duration == std::chrono::milliseconds{216});
 }
 
 TRIAL("Tags: VBRI gives the number of frames") {
     const meta::Description got = described(vbri);
 
-    same(got.type, std::string{"audio/mpeg"});
-    ought(got.properties.rate == 44100u);
-    ought(got.properties.channels == std::uint16_t{1});
+    SAME(got.type, std::string{"audio/mpeg"});
+    OUGHT(got.properties.rate == 44100u);
+    OUGHT(got.properties.channels == std::uint16_t{1});
 
     // 100 frames of 1152 samples each at 44.1 kHz.
-    ought(got.properties.duration == std::chrono::milliseconds{2612});
+    OUGHT(got.properties.duration == std::chrono::milliseconds{2612});
 }
 
 TRIAL("Tags: a page of a foreign Ogg stream is skipped, and a cut-off packet is dropped") {
-    ought(described(ogg_foreign) == described(opus_file));
+    OUGHT(described(ogg_foreign) == described(opus_file));
 
     const meta::Description broken = described(ogg_broken);
 
-    ought(broken.fields == described(opus_file).fields);
+    OUGHT(broken.fields == described(opus_file).fields);
 }
 
 TRIAL("Tags: MP4 with a video track next to sound is video; a signed number; cover type from the atom") {
     const meta::Description got = described(mp4_crafted);
 
-    same(got.type, std::string{"video/mp4"});
-    ought(got.properties.duration == std::chrono::milliseconds{2000});
-    ought(got.fields == std::vector<meta::Field>{number(Scheme::itunes, "test", -1)});
-    ought(got.pictures == std::vector<meta::Picture>{{meta::Role::front, "image/png", "", 8}});
+    SAME(got.type, std::string{"video/mp4"});
+    OUGHT(got.properties.duration == std::chrono::milliseconds{2000});
+    OUGHT(got.fields == std::vector<meta::Field>{number(Scheme::itunes, "test", -1)});
+    OUGHT(got.pictures == std::vector<meta::Picture>{{meta::Role::front, "image/png", "", 8}});
 }
 
 // Matroska keeps the duration in Info, in units of the timestamp scale, and the type follows the
@@ -1013,20 +1013,20 @@ TRIAL("Tags: MP4 with a video track next to sound is video; a signed number; cov
 TRIAL("Tags: Matroska and WebM — the duration from Info, the type from the tracks") {
     const meta::Description mkv = described(lump(mkv_file));
 
-    same(mkv.type, std::string{"video/x-matroska"});
-    ought(mkv.properties.duration == std::chrono::milliseconds{3000});
-    ought(mkv.fields.empty());
-    ought(!mkv.damaged);
+    SAME(mkv.type, std::string{"video/x-matroska"});
+    OUGHT(mkv.properties.duration == std::chrono::milliseconds{3000});
+    OUGHT(mkv.fields.empty());
+    OUGHT(!mkv.damaged);
 
     const meta::Description mka = described(lump(mka_file));
 
-    same(mka.type, std::string{"audio/x-matroska"});
-    ought(mka.properties.duration == std::chrono::milliseconds{1500});
+    SAME(mka.type, std::string{"audio/x-matroska"});
+    OUGHT(mka.properties.duration == std::chrono::milliseconds{1500});
 
     const meta::Description webm = described(lump(webm_file));
 
-    same(webm.type, std::string{"video/webm"});
-    ought(webm.properties.duration == std::chrono::milliseconds{2000});
+    SAME(webm.type, std::string{"video/webm"});
+    OUGHT(webm.properties.duration == std::chrono::milliseconds{2000});
 }
 
 namespace {
@@ -1067,10 +1067,10 @@ namespace {
 TRIAL("Tags: Matroska — the title from Info") {
     const meta::Description got = described(lump(mkv_titled));
 
-    same(got.type, std::string{"video/x-matroska"});
-    ought(got.properties.duration == std::chrono::milliseconds{3000});
-    ought(got.fields == std::vector<meta::Field>{text(Scheme::matroska, "TITLE", "Gor\xC4\x85""czka")});
-    ought(!got.damaged);
+    SAME(got.type, std::string{"video/x-matroska"});
+    OUGHT(got.properties.duration == std::chrono::milliseconds{3000});
+    OUGHT(got.fields == std::vector<meta::Field>{text(Scheme::matroska, "TITLE", "Gor\xC4\x85""czka")});
+    OUGHT(!got.damaged);
 }
 
 // A title is UTF-8 without the NULs that pad it, at most 256 bytes: a longer one is cut before the
@@ -1080,7 +1080,7 @@ TRIAL("Tags: Matroska — a title cut at a character, padded, broken or empty") 
     const auto title = [](std::string_view said) {
         const meta::Description got = described(mkv_titled_as(said));
 
-        ought(got.properties.duration == std::chrono::milliseconds{3000});
+        OUGHT(got.properties.duration == std::chrono::milliseconds{3000});
 
         return got.fields.empty() ? std::string{"(none)"} : std::get<std::string>(got.fields.front().value);
     };
@@ -1089,12 +1089,12 @@ TRIAL("Tags: Matroska — a title cut at a character, padded, broken or empty") 
 
     for (int at = 0; at < 150; ++at) wide += "\xC4\x85";
 
-    same(title("Heat"), std::string{"Heat"});
-    same(title(wide), wide.substr(0, 256));
-    same(title("a" + wide), "a" + wide.substr(0, 254));
-    same(title(std::string_view{"Heat\0\0", 6}), std::string{"Heat"});
-    same(title("A\xFF"), std::string{"A\xEF\xBF\xBD"});
-    same(title(""), std::string{"(none)"});
+    SAME(title("Heat"), std::string{"Heat"});
+    SAME(title(wide), wide.substr(0, 256));
+    SAME(title("a" + wide), "a" + wide.substr(0, 254));
+    SAME(title(std::string_view{"Heat\0\0", 6}), std::string{"Heat"});
+    SAME(title("A\xFF"), std::string{"A\xEF\xBF\xBD"});
+    SAME(title(""), std::string{"(none)"});
 }
 
 // A live recording writes the size of the Segment as unknown (all ones): the Segment then lasts to
@@ -1106,17 +1106,17 @@ TRIAL("Tags: Matroska with a Segment of unknown size") {
 
     const meta::Description got = described(live);
 
-    same(got.type, std::string{"video/x-matroska"});
-    ought(got.properties.duration == std::chrono::milliseconds{3000});
+    SAME(got.type, std::string{"video/x-matroska"});
+    OUGHT(got.properties.duration == std::chrono::milliseconds{3000});
 }
 
 TRIAL("Tags: AVI — the duration from the header of the video stream") {
     const meta::Description got = described(lump(avi_file));
 
-    same(got.type, std::string{"video/x-msvideo"});
-    ought(got.properties.duration == std::chrono::milliseconds{3000});
-    ought(got.fields.empty());
-    ought(!got.damaged);
+    SAME(got.type, std::string{"video/x-msvideo"});
+    OUGHT(got.properties.duration == std::chrono::milliseconds{3000});
+    OUGHT(got.fields.empty());
+    OUGHT(!got.damaged);
 }
 
 // The streams of a Matroska file, from its track entries: the picture with its size, the depth
@@ -1142,31 +1142,31 @@ TRIAL("Tags: Matroska streams — picture, sounds and subtitles from the track e
     english.channels = 1;
     english.rate = 8000;
 
-    same(got.type, std::string{"video/x-matroska"});
-    ought(got.streams == (std::vector<meta::Stream>{picture, lector, english, stream(Kind::subtitle, "srt", "pol")}));
-    ought(!got.damaged);
+    SAME(got.type, std::string{"video/x-matroska"});
+    OUGHT(got.streams == (std::vector<meta::Stream>{picture, lector, english, stream(Kind::subtitle, "srt", "pol")}));
+    OUGHT(!got.damaged);
 
     // A BCP 47 language takes the place of the older code; without a language the track is English,
     // as the specification sets (the subtitles' Language becomes an element nobody knows).
     const std::string modern = patched(patched(mkv_rich, "22b59c83706f6c", "22b59d83706c00"), "22b59c83706f6c", "2fb59c83706f6c");
     const meta::Description told = described(modern);
 
-    ought(told.streams.size() == 4);
+    OUGHT(told.streams.size() == 4);
 
     if (told.streams.size() == 4) {
-        same(told.streams[1].language, std::string{"pl"});
-        same(told.streams[3].language, std::string{"eng"});
+        SAME(told.streams[1].language, std::string{"pl"});
+        SAME(told.streams[3].language, std::string{"eng"});
     }
 
     // Video for Windows in Matroska: the codec from the four characters of BITMAPINFOHEADER.
     const meta::Description windows = described(mkv_file);
 
-    ought(windows.streams.size() == 1 && windows.streams[0].codec == "ffv1");
+    OUGHT(windows.streams.size() == 1 && windows.streams[0].codec == "ffv1");
 
     // A lossless sound keeps its depth.
     const meta::Description lossless = described(mka_file);
 
-    ought(lossless.streams.size() == 1 && lossless.streams[0].codec == "flac" && lossless.streams[0].depth == 16);
+    OUGHT(lossless.streams.size() == 1 && lossless.streams[0].codec == "flac" && lossless.streams[0].depth == 16);
 }
 
 // The streams of an MP4 file, one per track: the picture with its size from the sample entry, the
@@ -1190,13 +1190,13 @@ TRIAL("Tags: MP4 streams — the sample entries, hvcC, colr, btrt, esds and the 
     sound.rate = 8000;
     sound.bitrate = 23789;
 
-    same(got.type, std::string{"video/mp4"});
-    ought(got.streams == (std::vector<meta::Stream>{picture, sound, stream(Kind::subtitle, "mov_text", "eng")}));
-    ought(!got.damaged);
+    SAME(got.type, std::string{"video/mp4"});
+    OUGHT(got.streams == (std::vector<meta::Stream>{picture, sound, stream(Kind::subtitle, "mov_text", "eng")}));
+    OUGHT(!got.damaged);
 
     const meta::Description layer = described(patched(mp4_rich, "048080801740", "04808080176b"));
 
-    ought(layer.streams.size() == 3 && layer.streams[1].codec == "mp3");
+    OUGHT(layer.streams.size() == 3 && layer.streams[1].codec == "mp3");
 }
 
 // The streams of an AVI file, one per stream list: the picture's size and codec from
@@ -1216,8 +1216,8 @@ TRIAL("Tags: AVI streams — the formats of strf and the names of strn") {
     sound.rate = 22050;
     sound.bitrate = 32000;
 
-    ought(got.streams == (std::vector<meta::Stream>{picture, sound}));
-    ought(!got.damaged);
+    OUGHT(got.streams == (std::vector<meta::Stream>{picture, sound}));
+    OUGHT(!got.damaged);
 }
 
 // A file of one sound has no track list: its one stream has the codec its format names and the
@@ -1227,24 +1227,24 @@ TRIAL("Tags: a file of one sound has one stream, with the codec of its format") 
              {mp3_v24, "mp3"}, {flac_file, "flac"}, {opus_file, "opus"}, {wavpack_file, "wavpack"}, {mac_ape, "ape"}, {m4a_file, "aac"}}) {
         const meta::Description got = described(hex);
 
-        ought(got.streams.size() == 1);
+        OUGHT(got.streams.size() == 1);
 
         if (got.streams.size() != 1) continue;
 
         const meta::Stream& one = got.streams.front();
 
-        same(one.codec, codec);
-        ought(one.kind == meta::Stream::Kind::audio);
+        SAME(one.codec, codec);
+        OUGHT(one.kind == meta::Stream::Kind::audio);
 
         if (codec != "aac") {
-            ought(one.channels == got.properties.channels);
-            ought(one.rate == got.properties.rate);
-            ought(one.depth == got.properties.depth);
-            ought(one.bitrate == got.properties.bitrate);
+            OUGHT(one.channels == got.properties.channels);
+            OUGHT(one.rate == got.properties.rate);
+            OUGHT(one.depth == got.properties.depth);
+            OUGHT(one.bitrate == got.properties.bitrate);
         }
     }
 
-    ought(described(bytes("hello world")).streams.empty());
+    OUGHT(described(bytes("hello world")).streams.empty());
 }
 
 TRIAL("Tags: an unknown file and an empty one give an empty description, not a refusal") {
@@ -1252,12 +1252,12 @@ TRIAL("Tags: an unknown file and an empty one give an empty description, not a r
                              bytes("TAG"), bytes("ID3"), bytes("OggS"), bytes("fLaC")}) {
         const meta::Description got = described(one);
 
-        ought(got.fields.empty());
-        ought(got.pictures.empty());
-        ought(!got.properties.duration);
+        OUGHT(got.fields.empty());
+        OUGHT(got.pictures.empty());
+        OUGHT(!got.properties.duration);
     }
 
-    ought(described(bytes("hello world")) == meta::Description{});
+    OUGHT(described(bytes("hello world")) == meta::Description{});
 }
 
 // Hostile input: every sample file cut at every length and with every byte inverted. The content
@@ -1288,19 +1288,19 @@ TRIAL("Tags: every truncation and every flipped byte of the sample files") {
             Memory from{one};
             meta::Description got;
 
-            ought(adapters::tags::provider({})->describe(from, got).empty());
+            OUGHT(adapters::tags::provider({})->describe(from, got).empty());
 
             for (std::size_t which = 0; which < got.pictures.size(); ++which) {
                 const Got picture = pictured(one, which);
 
-                ought(!picture.said.empty() || picture.bytes.size() <= one.size());
+                OUGHT(!picture.said.empty() || picture.bytes.size() <= one.size());
             }
 
             ++tried;
         }
     }
 
-    ought(tried > 12000);
+    OUGHT(tried > 12000);
 }
 
 TRIAL("Tags: the whole way through a file on disk and the seam") {
@@ -1319,9 +1319,9 @@ TRIAL("Tags: the whole way through a file on disk and the seam") {
 
     const Seam<MetaProvider> meta{adapters::tags::provider({})};
 
-    same(std::string{meta.provider().name()}, std::string{"talcite tags"});
-    ought(meta.described(file).get() == described(raw));
-    ought(meta.pictured(file, 0).get() == lump(dot));
+    SAME(std::string{meta.provider().name()}, std::string{"talcite tags"});
+    OUGHT(meta.described(file).get() == described(raw));
+    OUGHT(meta.pictured(file, 0).get() == lump(dot));
 
     bool amiss = false;
 
@@ -1331,6 +1331,6 @@ TRIAL("Tags: the whole way through a file on disk and the seam") {
         amiss = std::string{said.what()} == "Meta provider refused: There is no such picture.";
     }
 
-    ought(amiss);
+    OUGHT(amiss);
 }
 

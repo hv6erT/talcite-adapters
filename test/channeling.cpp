@@ -1,4 +1,4 @@
-#include "proving.hpp"
+#include "tal/testing.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -619,55 +619,55 @@ void shaken(Pair& one) {
 TRIAL("Schannel: a handshake in memory with a given trusted certificate") {
     const Pair one = shook();
 
-    same(one.client->error(), std::string{});
-    same(one.server->error(), std::string{});
-    same(one.client->why(), net::TlsTrouble::Why::other);
-    ought(one.client->ready());
-    ought(one.server->ready());
+    SAME(one.client->error(), std::string{});
+    SAME(one.server->error(), std::string{});
+    SAME(one.client->why(), net::TlsTrouble::Why::other);
+    OUGHT(one.client->ready());
+    OUGHT(one.server->ready());
 }
 
 TRIAL("Schannel: before the handshake nobody is ready") {
     const Pair one = paired(trusting(), serving());
 
-    ought(!one.client->ready());
-    ought(!one.server->ready());
-    ought(one.server->pull().empty());
-    same(one.server->error(), std::string{});
+    OUGHT(!one.client->ready());
+    OUGHT(!one.server->ready());
+    OUGHT(one.server->pull().empty());
+    SAME(one.server->error(), std::string{});
 }
 
 TRIAL("Schannel: reading in the middle of the handshake breaks nothing") {
     Pair one = paired(trusting(), serving());
 
-    ought(carried(*one.client, *one.server));
-    ought(carried(*one.server, *one.client));
+    OUGHT(carried(*one.client, *one.server));
+    OUGHT(carried(*one.server, *one.client));
 
-    ought(one.client->read().empty());
-    same(one.client->error(), std::string{});
+    OUGHT(one.client->read().empty());
+    SAME(one.client->error(), std::string{});
 
     shaken(one);
 
-    same(one.client->error(), std::string{});
-    ought(one.client->ready());
+    SAME(one.client->error(), std::string{});
+    OUGHT(one.client->ready());
 }
 
 TRIAL("Schannel: closing in the middle of the handshake breaks nothing") {
     Pair one = paired(trusting(), serving());
 
-    ought(carried(*one.client, *one.server));
+    OUGHT(carried(*one.client, *one.server));
 
     one.client->close();
 
     shaken(one);
 
-    same(one.client->error(), std::string{});
-    ought(one.client->ready());
+    SAME(one.client->error(), std::string{});
+    OUGHT(one.client->ready());
 }
 
 TRIAL("Schannel: the client's first pull starts the handshake only once") {
     const Pair one = paired(trusting(), serving());
 
-    ought(!one.client->pull().empty());
-    ought(one.client->pull().empty());
+    OUGHT(!one.client->pull().empty());
+    OUGHT(one.client->pull().empty());
 }
 
 TRIAL("Schannel: data both ways in memory") {
@@ -675,17 +675,17 @@ TRIAL("Schannel: data both ways in memory") {
 
     one.client->write(spelt("witaj przez Schannel"));
 
-    ought(carried(*one.client, *one.server));
+    OUGHT(carried(*one.client, *one.server));
 
-    same(spelling(one.server->read()), std::string{"witaj przez Schannel"});
+    SAME(spelling(one.server->read()), std::string{"witaj przez Schannel"});
 
     one.server->write(spelt("i ty witaj"));
 
-    ought(carried(*one.server, *one.client));
+    OUGHT(carried(*one.server, *one.client));
 
-    same(spelling(one.client->read()), std::string{"i ty witaj"});
-    same(one.client->error(), std::string{});
-    same(one.server->error(), std::string{});
+    SAME(spelling(one.client->read()), std::string{"i ty witaj"});
+    SAME(one.client->error(), std::string{});
+    SAME(one.server->error(), std::string{});
 }
 
 // The end of an answer that runs until the connection closes is whole only when the other side
@@ -694,15 +694,15 @@ TRIAL("Schannel: data both ways in memory") {
 TRIAL("Schannel: the other side's close notification is seen once it has arrived") {
     const Pair one = shook();
 
-    ought(!one.client->closed());
+    OUGHT(!one.client->closed());
 
     one.server->close();
 
-    ought(!one.client->closed());
-    ought(carried(*one.server, *one.client));
-    ought(one.client->read().empty());
-    ought(one.client->closed());
-    ought(!one.server->closed());
+    OUGHT(!one.client->closed());
+    OUGHT(carried(*one.server, *one.client));
+    OUGHT(one.client->read().empty());
+    OUGHT(one.client->closed());
+    OUGHT(!one.server->closed());
 }
 
 TRIAL("Schannel: 200 KB in pieces that do not line up with records") {
@@ -716,7 +716,7 @@ TRIAL("Schannel: 200 KB in pieces that do not line up with records") {
 
     const Bytes going = one.client->pull();
 
-    ought(going.size() > much.size());
+    OUGHT(going.size() > much.size());
 
     std::string heard;
 
@@ -729,9 +729,9 @@ TRIAL("Schannel: 200 KB in pieces that do not line up with records") {
         heard += spelling(one.server->read());
     }
 
-    same(heard.size(), much.size());
-    ought(heard == much);
-    same(one.server->error(), std::string{});
+    SAME(heard.size(), much.size());
+    OUGHT(heard == much);
+    SAME(one.server->error(), std::string{});
 }
 
 TRIAL("Schannel: a handshake one byte at a time") {
@@ -757,16 +757,16 @@ TRIAL("Schannel: a handshake one byte at a time") {
     for (int round = 0; round < 20 && !going.empty(); ++round)
         going = dribbled(*one.client, dribbled(*one.server, going));
 
-    same(one.client->error(), std::string{});
-    same(one.server->error(), std::string{});
-    ought(one.client->ready());
+    SAME(one.client->error(), std::string{});
+    SAME(one.server->error(), std::string{});
+    OUGHT(one.client->ready());
 }
 
 TRIAL("Schannel: several trusted certificates, the right one not first") {
     const Pair one = shook(trusting(std::string{stranger_pem} + std::string{authority_pem}));
 
-    same(one.client->error(), std::string{});
-    ought(one.client->ready());
+    SAME(one.client->error(), std::string{});
+    OUGHT(one.client->ready());
 }
 
 TRIAL("Schannel: a broken trusted block does not spoil the ones after it") {
@@ -774,8 +774,8 @@ TRIAL("Schannel: a broken trusted block does not spoil the ones after it") {
 
     const Pair one = shook(trusting(broken + std::string{authority_pem}));
 
-    same(one.client->error(), std::string{});
-    ought(one.client->ready());
+    SAME(one.client->error(), std::string{});
+    OUGHT(one.client->ready());
 }
 
 TRIAL("Schannel: a trusted block without an end") {
@@ -783,37 +783,37 @@ TRIAL("Schannel: a trusted block without an end") {
 
     const Pair one = paired(trusting(cut), serving());
 
-    ought(told(*one.client, "No trusted certificate could be read."));
+    OUGHT(told(*one.client, "No trusted certificate could be read."));
 }
 
 TRIAL("Schannel: garbage as the trusted certificates is an error, not trust in the system") {
     const Pair one = paired(trusting("to nie jest świadectwo"), serving());
 
-    ought(told(*one.client, "No trusted certificate could be read."));
-    ought(one.client->pull().empty());
-    ought(!one.client->ready());
+    OUGHT(told(*one.client, "No trusted certificate could be read."));
+    OUGHT(one.client->pull().empty());
+    OUGHT(!one.client->ready());
 }
 
 TRIAL("Schannel: a block that is not a certificate") {
     const Pair one = paired(trusting("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"), serving());
 
-    ought(told(*one.client, "No trusted certificate could be read."));
+    OUGHT(told(*one.client, "No trusted certificate could be read."));
 }
 
 TRIAL("Schannel: a certificate outside the trusted ones") {
     const Pair one = shook(trusting(stranger_pem));
 
-    ought(told(*one.client, "The certificate for \"talcite.test\" is not trusted."));
-    same(one.client->why(), net::TlsTrouble::Why::untrusted);
-    ought(!one.client->ready());
+    OUGHT(told(*one.client, "The certificate for \"talcite.test\" is not trusted."));
+    SAME(one.client->why(), net::TlsTrouble::Why::untrusted);
+    OUGHT(!one.client->ready());
 }
 
 TRIAL("Schannel: a foreign authority sent by the server") {
     const Pair one = shook(trusting(), serving(foreign_hex));
 
-    same(one.client->error(), std::string{"The certificate for \"talcite.test\" is not trusted."});
-    same(one.client->why(), net::TlsTrouble::Why::untrusted);
-    ought(!one.client->ready());
+    SAME(one.client->error(), std::string{"The certificate for \"talcite.test\" is not trusted."});
+    SAME(one.client->why(), net::TlsTrouble::Why::untrusted);
+    OUGHT(!one.client->ready());
 }
 
 TRIAL("Schannel: an identity from a bundle that also holds an intermediate authority") {
@@ -823,9 +823,9 @@ TRIAL("Schannel: an identity from a bundle that also holds an intermediate autho
 
     const Pair one = shook(loose, serving(chained_hex));
 
-    same(one.server->error(), std::string{});
-    same(one.client->error(), std::string{});
-    ought(one.client->ready());
+    SAME(one.server->error(), std::string{});
+    SAME(one.client->error(), std::string{});
+    OUGHT(one.client->ready());
 }
 
 TRIAL("Schannel: a self-signed identity") {
@@ -835,16 +835,16 @@ TRIAL("Schannel: a self-signed identity") {
 
     const Pair one = shook(loose, serving(single_hex));
 
-    same(one.server->error(), std::string{});
-    ought(one.client->ready());
+    SAME(one.server->error(), std::string{});
+    OUGHT(one.client->ready());
 }
 
 TRIAL("Schannel: the Windows store does not know the test certificate") {
     const Pair one = shook(adapters::schannel::Setting{});
 
-    ought(told(*one.client, "is not trusted."));
-    same(one.client->why(), net::TlsTrouble::Why::untrusted);
-    ought(!one.client->ready());
+    OUGHT(told(*one.client, "is not trusted."));
+    SAME(one.client->why(), net::TlsTrouble::Why::untrusted);
+    OUGHT(!one.client->ready());
 }
 
 TRIAL("Schannel: a wrong host name") {
@@ -852,9 +852,9 @@ TRIAL("Schannel: a wrong host name") {
 
     shaken(one);
 
-    ought(told(*one.client, "The certificate does not match \"obcy.test\"."));
-    same(one.client->why(), net::TlsTrouble::Why::misnamed);
-    ought(!one.client->ready());
+    OUGHT(told(*one.client, "The certificate does not match \"obcy.test\"."));
+    SAME(one.client->why(), net::TlsTrouble::Why::misnamed);
+    OUGHT(!one.client->ready());
 }
 
 TRIAL("Schannel: without a host name the trouble names the server") {
@@ -862,17 +862,17 @@ TRIAL("Schannel: without a host name the trouble names the server") {
 
     shaken(one);
 
-    same(one.client->error(), std::string{"The certificate for the server is not trusted."});
-    same(one.client->why(), net::TlsTrouble::Why::untrusted);
+    SAME(one.client->error(), std::string{"The certificate for the server is not trusted."});
+    SAME(one.client->why(), net::TlsTrouble::Why::untrusted);
 }
 
 TRIAL("Schannel: a client-only certificate is not fit for a server") {
     const Pair one = shook(trusting(), serving(client_hex));
 
-    same(one.client->error(),
+    SAME(one.client->error(),
          std::string{"The certificate for \"talcite.test\" is not acceptable (status 0x00000010)."});
-    same(one.client->why(), net::TlsTrouble::Why::other);
-    ought(!one.client->ready());
+    SAME(one.client->why(), net::TlsTrouble::Why::other);
+    OUGHT(!one.client->ready());
 }
 
 TRIAL("Schannel: without a host name the name is not checked") {
@@ -880,16 +880,16 @@ TRIAL("Schannel: without a host name the name is not checked") {
 
     shaken(one);
 
-    same(one.client->error(), std::string{});
-    ought(one.client->ready());
+    SAME(one.client->error(), std::string{});
+    OUGHT(one.client->ready());
 }
 
 TRIAL("Schannel: an expired certificate") {
     const Pair one = shook(trusting(), serving(expired_hex));
 
-    ought(told(*one.client, "The certificate for \"talcite.test\" has expired or is not valid yet."));
-    same(one.client->why(), net::TlsTrouble::Why::expired);
-    ought(!one.client->ready());
+    OUGHT(told(*one.client, "The certificate for \"talcite.test\" has expired or is not valid yet."));
+    SAME(one.client->why(), net::TlsTrouble::Why::expired);
+    OUGHT(!one.client->ready());
 }
 
 TRIAL("Schannel: without checking, a foreign and expired certificate passes") {
@@ -902,31 +902,31 @@ TRIAL("Schannel: without checking, a foreign and expired certificate passes") {
 
     shaken(one);
 
-    same(one.client->error(), std::string{});
-    ought(one.client->ready());
+    SAME(one.client->error(), std::string{});
+    OUGHT(one.client->ready());
 }
 
 TRIAL("Schannel: a server without an identity") {
     const Pair one = paired(trusting(), adapters::schannel::Setting{});
 
-    same(one.server->error(), std::string{"No identity was given for the server."});
+    SAME(one.server->error(), std::string{"No identity was given for the server."});
 
     one.server->push(one.client->pull());
 
-    ought(one.server->pull().empty());
-    ought(!one.server->ready());
+    OUGHT(one.server->pull().empty());
+    OUGHT(!one.server->ready());
 }
 
 TRIAL("Schannel: a broken PKCS#12") {
     const Pair one = paired(trusting(), serving("00112233445566778899"));
 
-    ought(told(*one.server, "The identity could not be read (status 0x"));
+    OUGHT(told(*one.server, "The identity could not be read (status 0x"));
 }
 
 TRIAL("Schannel: a wrong PKCS#12 password") {
     const Pair one = paired(trusting(), serving(identity_hex, "nie to"));
 
-    ought(told(*one.server, "The identity could not be read"));
+    OUGHT(told(*one.server, "The identity could not be read"));
 }
 
 TRIAL("Schannel: PKCS#12 without a key") {
@@ -934,13 +934,13 @@ TRIAL("Schannel: PKCS#12 without a key") {
 
     // Windows reads such a bundle and refuses only when looking for the key; Wine refuses already
     // when reading it. Both refusals concern the identity, and that is what matters.
-    ought(told(*one.server, "The identity "));
+    OUGHT(told(*one.server, "The identity "));
 }
 
 TRIAL("Schannel: a server refusal in the middle of the handshake") {
     const Pair one = paired(trusting(), serving());
 
-    ought(!one.client->pull().empty());
+    OUGHT(!one.client->pull().empty());
 
     // A whole alert record (type 21, TLS 1.2, two bytes): fatal, "handshake_failure".
     one.client->push(Bytes{std::byte{0x15}, std::byte{0x03}, std::byte{0x03}, std::byte{0x00}, std::byte{0x02},
@@ -948,9 +948,9 @@ TRIAL("Schannel: a server refusal in the middle of the handshake") {
 
     (void)one.client->pull();
 
-    ought(told(*one.client, wine() ? "The handshake failed (status 0x80090304)." : "The handshake failed (status 0x80090326)."));
-    same(one.client->why(), alerted());
-    ought(!one.client->ready());
+    OUGHT(told(*one.client, wine() ? "The handshake failed (status 0x80090304)." : "The handshake failed (status 0x80090326)."));
+    SAME(one.client->why(), alerted());
+    OUGHT(!one.client->ready());
 }
 
 // A server with no common version answers with a protocol_version alert; it is the same refusal:
@@ -960,7 +960,7 @@ TRIAL("Schannel: a server refusal in the middle of the handshake") {
 TRIAL("Schannel: a protocol_version alert means no common ciphers") {
     const Pair one = paired(trusting(), serving());
 
-    ought(!one.client->pull().empty());
+    OUGHT(!one.client->pull().empty());
 
     one.client->push(Bytes{std::byte{0x15}, std::byte{0x03}, std::byte{0x03}, std::byte{0x00}, std::byte{0x02},
                            std::byte{0x02}, std::byte{0x46}});
@@ -972,8 +972,8 @@ TRIAL("Schannel: a protocol_version alert means no common ciphers") {
 
     // On a miss the whole message goes into the verdict, so that a system answering with yet
     // another status shows which one.
-    if (!told(*one.client, wanted) && !told(*one.client, newer)) same(one.client->error(), wanted);
-    same(one.client->why(), alerted());
+    if (!told(*one.client, wanted) && !told(*one.client, newer)) SAME(one.client->error(), wanted);
+    SAME(one.client->why(), alerted());
 }
 
 TRIAL("Schannel: writing before the handshake") {
@@ -981,11 +981,11 @@ TRIAL("Schannel: writing before the handshake") {
 
     one.client->write(Bytes{});
 
-    same(one.client->error(), std::string{});
+    SAME(one.client->error(), std::string{});
 
     one.client->write(spelt("za wcześnie"));
 
-    same(one.client->error(), std::string{"The handshake has not finished yet."});
+    SAME(one.client->error(), std::string{"The handshake has not finished yet."});
 }
 
 TRIAL("Schannel: an empty write sends nothing") {
@@ -993,8 +993,8 @@ TRIAL("Schannel: an empty write sends nothing") {
 
     one.client->write(Bytes{});
 
-    ought(one.client->pull().empty());
-    same(one.client->error(), std::string{});
+    OUGHT(one.client->pull().empty());
+    SAME(one.client->error(), std::string{});
 }
 
 TRIAL("Schannel: after trouble nothing goes out any more") {
@@ -1006,8 +1006,8 @@ TRIAL("Schannel: after trouble nothing goes out any more") {
 
     one.client->write(spelt("już po wszystkim"));
 
-    ought(one.client->pull().empty());
-    same(one.client->error(), said);
+    OUGHT(one.client->pull().empty());
+    SAME(one.client->error(), said);
 }
 
 TRIAL("Schannel: a broken record after the handshake") {
@@ -1017,19 +1017,19 @@ TRIAL("Schannel: a broken record after the handshake") {
 
     Bytes going = one.client->pull();
 
-    ought(!going.empty());
+    OUGHT(!going.empty());
 
     going[going.size() - 1] ^= std::byte{0x5a};
 
     one.server->push(std::move(going));
 
-    ought(one.server->read().empty());
-    ought(told(*one.server, "A record could not be decrypted"));
+    OUGHT(one.server->read().empty());
+    OUGHT(told(*one.server, "A record could not be decrypted"));
 
     const std::string said = one.server->error();
 
-    ought(one.server->read().empty());
-    same(one.server->error(), said);
+    OUGHT(one.server->read().empty());
+    SAME(one.server->error(), said);
 }
 
 TRIAL("Schannel: half a record waits for the rest") {
@@ -1042,12 +1042,12 @@ TRIAL("Schannel: half a record waits for the rest") {
 
     one.server->push(Bytes(going.begin(), going.begin() + half));
 
-    ought(one.server->read().empty());
-    same(one.server->error(), std::string{});
+    OUGHT(one.server->read().empty());
+    SAME(one.server->error(), std::string{});
 
     one.server->push(Bytes(going.begin() + half, going.end()));
 
-    same(spelling(one.server->read()), std::string{"w dwóch kawałkach"});
+    SAME(spelling(one.server->read()), std::string{"w dwóch kawałkach"});
 }
 
 TRIAL("Schannel: a pull after the handshake leaves the data alone") {
@@ -1055,11 +1055,11 @@ TRIAL("Schannel: a pull after the handshake leaves the data alone") {
 
     one.server->write(spelt("czekam na czytanie"));
 
-    ought(carried(*one.server, *one.client));
-    ought(one.client->pull().empty());
+    OUGHT(carried(*one.server, *one.client));
+    OUGHT(one.client->pull().empty());
 
-    same(spelling(one.client->read()), std::string{"czekam na czytanie"});
-    same(one.client->error(), std::string{});
+    SAME(spelling(one.client->read()), std::string{"czekam na czytanie"});
+    SAME(one.client->error(), std::string{});
 }
 
 TRIAL("Schannel: two records at once") {
@@ -1068,9 +1068,9 @@ TRIAL("Schannel: two records at once") {
     one.client->write(spelt("pierwszy "));
     one.client->write(spelt("drugi"));
 
-    ought(carried(*one.client, *one.server));
+    OUGHT(carried(*one.client, *one.server));
 
-    same(spelling(one.server->read()), std::string{"pierwszy drugi"});
+    SAME(spelling(one.server->read()), std::string{"pierwszy drugi"});
 }
 
 TRIAL("Schannel: closing sends a notification, and nothing after it counts") {
@@ -1080,23 +1080,23 @@ TRIAL("Schannel: closing sends a notification, and nothing after it counts") {
 
     const Bytes farewell = one.client->pull();
 
-    ought(!farewell.empty());
+    OUGHT(!farewell.empty());
 
     one.client->close();
 
-    ought(one.client->pull().empty());
+    OUGHT(one.client->pull().empty());
 
     one.server->push(farewell);
 
-    same(hexen(one.server->read()), std::string{});
-    same(one.server->error(), std::string{});
+    SAME(hexen(one.server->read()), std::string{});
+    SAME(one.server->error(), std::string{});
 
     // A whole data record (type 23, TLS 1.2, four bytes); after the close it does not count anyway.
     one.server->push(Bytes{std::byte{0x17}, std::byte{0x03}, std::byte{0x03}, std::byte{0x00}, std::byte{0x04},
                            std::byte{0xff}, std::byte{0xff}, std::byte{0xff}, std::byte{0xff}});
 
-    ought(one.server->read().empty());
-    same(one.server->error(), std::string{});
+    OUGHT(one.server->read().empty());
+    SAME(one.server->error(), std::string{});
 }
 
 TRIAL("Schannel: closing before the handshake does nothing") {
@@ -1104,7 +1104,7 @@ TRIAL("Schannel: closing before the handshake does nothing") {
 
     one.client->close();
 
-    same(one.client->error(), std::string{});
+    SAME(one.client->error(), std::string{});
 }
 
 TRIAL("Schannel: over loopback, 200 KB both ways and a close") {
@@ -1135,7 +1135,7 @@ TRIAL("Schannel: over loopback, 200 KB both ways and a close") {
 
     std::move(writing).get();
 
-    ought(heard == much);
+    OUGHT(heard == much);
 
     auto back = client.write(spelt(much), soon);
 
@@ -1145,11 +1145,11 @@ TRIAL("Schannel: over loopback, 200 KB both ways and a close") {
 
     std::move(back).get();
 
-    ought(heard == much);
+    OUGHT(heard == much);
 
     client.close();
 
-    ought(server.read(4096, soon).get().empty());
+    OUGHT(server.read(4096, soon).get().empty());
 }
 
 TRIAL("Schannel: over loopback, a foreign certificate is refused") {
@@ -1174,13 +1174,13 @@ TRIAL("Schannel: over loopback, a foreign certificate is refused") {
     } catch (const net::TlsTrouble& why) {
         refused = true;
 
-        same(why.why(), net::TlsTrouble::Why::untrusted);
-        same(why.host(), std::string{"talcite.test"});
+        SAME(why.why(), net::TlsTrouble::Why::untrusted);
+        SAME(why.host(), std::string{"talcite.test"});
     }
 
-    ought(refused);
+    OUGHT(refused);
 }
 
 TRIAL("Schannel: the provider's name") {
-    same(std::string{adapters::schannel::provider()->name()}, std::string{"Schannel"});
+    SAME(std::string{adapters::schannel::provider()->name()}, std::string{"Schannel"});
 }

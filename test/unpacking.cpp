@@ -1,4 +1,4 @@
-#include "proving.hpp"
+#include "tal/testing.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -129,39 +129,39 @@ TRIAL("miniz: gzip with a name, two members, raw DEFLATE and zlib, whole and in 
     for (const std::size_t piece : {std::size_t{1000}, std::size_t{1}, std::size_t{7}}) {
         std::string made;
 
-        ought(unpacked(Packing::gzip, unhexed(named), piece, made));
-        same(made, std::string{"Ala ma kota, a kot ma Ale.\n"});
+        OUGHT(unpacked(Packing::gzip, unhexed(named), piece, made));
+        SAME(made, std::string{"Ala ma kota, a kot ma Ale.\n"});
 
         made.clear();
 
-        ought(unpacked(Packing::gzip, unhexed(two), piece, made));
-        same(made, std::string{"pierwszy drugi"});
+        OUGHT(unpacked(Packing::gzip, unhexed(two), piece, made));
+        SAME(made, std::string{"pierwszy drugi"});
 
         made.clear();
 
-        ought(unpacked(Packing::deflate, unhexed(raw), piece, made));
+        OUGHT(unpacked(Packing::deflate, unhexed(raw), piece, made));
 
         std::string wanted;
 
         for (int at = 0; at < 20; ++at) wanted += "surowy DEFLATE ";
 
-        same(made, wanted);
+        SAME(made, wanted);
 
         made.clear();
 
-        ought(unpacked(Packing::zlib, unhexed(framed), piece, made));
+        OUGHT(unpacked(Packing::zlib, unhexed(framed), piece, made));
 
         wanted.clear();
 
         for (int at = 0; at < 20; ++at) wanted += "zlib jak w PDF ";
 
-        same(made, wanted);
+        SAME(made, wanted);
     }
 
     const Bytes cut = unhexed(named.substr(0, named.size() - 4));
     std::string partial;
 
-    ought(!unpacked(Packing::gzip, cut, cut.size(), partial));
+    OUGHT(!unpacked(Packing::gzip, cut, cut.size(), partial));
 }
 
 // A long stream, over a few strides of output and over one stored block, comes out whole whether it
@@ -176,9 +176,9 @@ TRIAL("miniz: a long stream unpacks whole, fed at once or in pieces") {
     for (const std::size_t piece : {packed.size(), std::size_t{4093}, std::size_t{3}}) {
         std::string made;
 
-        ought(unpacked(Packing::gzip, packed, piece, made));
-        same(made.size(), data.size());
-        ought(made == text(data));
+        OUGHT(unpacked(Packing::gzip, packed, piece, made));
+        SAME(made.size(), data.size());
+        OUGHT(made == text(data));
     }
 }
 
@@ -189,52 +189,52 @@ TRIAL("miniz: a long stream unpacks whole, fed at once or in pieces") {
 // forever without taking input (a code table with no end of block); they are refused, in zlib and
 // in raw DEFLATE, instead of filling the memory.
 TRIAL("miniz: damaged data is refused, not shortened") {
-    ought(refused(Packing::gzip, unhexed("00112233445566778899")));
-    ought(refused(Packing::gzip, unhexed("1f8b07000000000000ff")));
-    ought(refused(Packing::gzip, unhexed("1f8b08200000000000ff")));
+    OUGHT(refused(Packing::gzip, unhexed("00112233445566778899")));
+    OUGHT(refused(Packing::gzip, unhexed("1f8b07000000000000ff")));
+    OUGHT(refused(Packing::gzip, unhexed("1f8b08200000000000ff")));
 
     Bytes checksum = unhexed(named);
 
     checksum[checksum.size() - 8] ^= std::byte{0x01};
 
-    ought(refused(Packing::gzip, checksum));
+    OUGHT(refused(Packing::gzip, checksum));
 
     Bytes length = unhexed(named);
 
     length[length.size() - 1] ^= std::byte{0x01};
 
-    ought(refused(Packing::gzip, length));
+    OUGHT(refused(Packing::gzip, length));
 
-    ought(refused(Packing::deflate, unhexed("ffffffffffff")));
+    OUGHT(refused(Packing::deflate, unhexed("ffffffffffff")));
 
     Bytes trailing = unhexed(raw);
 
     trailing.push_back(std::byte{0x00});
 
-    ought(refused(Packing::deflate, trailing));
+    OUGHT(refused(Packing::deflate, trailing));
 
     Bytes adler = unhexed(framed);
 
     adler.back() ^= std::byte{0x01};
 
-    ought(refused(Packing::zlib, adler));
-    ought(refused(Packing::zlib, unhexed("7802")));
-    ought(refused(Packing::zlib, unhexed("78bb")));
+    OUGHT(refused(Packing::zlib, adler));
+    OUGHT(refused(Packing::zlib, unhexed("7802")));
+    OUGHT(refused(Packing::zlib, unhexed("78bb")));
 
     Bytes after = unhexed(framed);
 
     after.push_back(std::byte{0x0A});
 
-    ought(refused(Packing::zlib, after));
+    OUGHT(refused(Packing::zlib, after));
 
-    ought(refused(Packing::zlib, unhexed("78daad560000000000")));
-    ought(refused(Packing::deflate, unhexed("ad560000000000")));
+    OUGHT(refused(Packing::zlib, unhexed("78daad560000000000")));
+    OUGHT(refused(Packing::deflate, unhexed("ad560000000000")));
 
     std::string short_one;
 
-    ought(!unpacked(Packing::zlib, unhexed(framed.substr(0, framed.size() - 2)), 1000, short_one));
+    OUGHT(!unpacked(Packing::zlib, unhexed(framed.substr(0, framed.size() - 2)), 1000, short_one));
 
     const Seam<UnpackProvider> seam{adapters::miniz::provider()};
 
-    same(seam.provider().name(), std::string_view{"miniz"});
+    SAME(seam.provider().name(), std::string_view{"miniz"});
 }

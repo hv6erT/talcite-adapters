@@ -1,4 +1,4 @@
-#include "proving.hpp"
+#include "tal/testing.hpp"
 
 #include <cstddef>
 #include <iostream>
@@ -76,17 +76,17 @@ TRIAL("Ciphers: X25519 per RFC 7748, the same secret on both sides") {
     const auto alice = one->agreement(lump("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"));
     const auto bob = one->agreement(lump("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"));
 
-    same(spelled(alice->mine()), std::string{"8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"});
-    same(spelled(bob->mine()), std::string{"de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"});
+    SAME(spelled(alice->mine()), std::string{"8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"});
+    SAME(spelled(bob->mine()), std::string{"de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"});
 
     const std::optional<Bytes> left = alice->shared(bob->mine());
     const std::optional<Bytes> right = bob->shared(alice->mine());
 
-    ought(left.has_value() && right.has_value());
+    OUGHT(left.has_value() && right.has_value());
 
     if (left && right) {
-        same(spelled(*left), std::string{"4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"});
-        same(spelled(*right), spelled(*left));
+        SAME(spelled(*left), std::string{"4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"});
+        SAME(spelled(*right), spelled(*left));
     }
 }
 
@@ -98,9 +98,9 @@ TRIAL("Ciphers: X25519 on an arbitrary u per RFC 7748") {
 
     const std::optional<Bytes> made = mine->shared(lump("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c"));
 
-    ought(made.has_value());
+    OUGHT(made.has_value());
 
-    if (made) same(spelled(*made), std::string{"c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552"});
+    if (made) SAME(spelled(*made), std::string{"c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552"});
 }
 
 // Fresh pairs agree with each other, while a small-order point (u = 0, u = 1) and a wrong length
@@ -111,22 +111,22 @@ TRIAL("Ciphers: fresh pairs agree, a small-order point is refused") {
     const auto left = one->agreement();
     const auto right = one->agreement();
 
-    same(left->mine().size(), std::size_t{32});
-    ought(left->mine() != right->mine());
+    SAME(left->mine().size(), std::size_t{32});
+    OUGHT(left->mine() != right->mine());
 
     const std::optional<Bytes> a = left->shared(right->mine());
     const std::optional<Bytes> b = right->shared(left->mine());
 
-    ought(a.has_value() && b.has_value() && *a == *b);
+    OUGHT(a.has_value() && b.has_value() && *a == *b);
 
-    ought(!left->shared(Bytes(32)).has_value());
+    OUGHT(!left->shared(Bytes(32)).has_value());
 
     Bytes unit(32);
 
     unit.front() = std::byte{1};
 
-    ought(!left->shared(unit).has_value());
-    ought(!left->shared(Bytes(31)).has_value());
+    OUGHT(!left->shared(unit).has_value());
+    OUGHT(!left->shared(Bytes(31)).has_value());
 }
 
 // The talcite ladder (the CNG fallback before Windows 10) against the seam, on random scalars and
@@ -148,8 +148,8 @@ TRIAL("Ciphers: talcite's X25519 agrees with the seam") {
 
         const auto mine = one->agreement(secret);
 
-        same(spelled(x25519(secret, base).value_or(Bytes{})), spelled(mine->mine()));
-        same(spelled(x25519(secret, u).value_or(Bytes{})), spelled(mine->shared(u).value_or(Bytes{})));
+        SAME(spelled(x25519(secret, base).value_or(Bytes{})), spelled(mine->mine()));
+        SAME(spelled(x25519(secret, u).value_or(Bytes{})), spelled(mine->shared(u).value_or(Bytes{})));
     }
 
     const Bytes secret = random(32);
@@ -161,11 +161,11 @@ TRIAL("Ciphers: talcite's X25519 agrees with the seam") {
         u.front() = static_cast<std::byte>(0xed + past);
         u.back() = std::byte{0x7f};
 
-        same(spelled(x25519(secret, u).value_or(Bytes{})), spelled(mine->shared(u).value_or(Bytes{})));
+        SAME(spelled(x25519(secret, u).value_or(Bytes{})), spelled(mine->shared(u).value_or(Bytes{})));
 
         u.back() = std::byte{0xff};
 
-        same(spelled(x25519(secret, u).value_or(Bytes{})), spelled(mine->shared(u).value_or(Bytes{})));
+        SAME(spelled(x25519(secret, u).value_or(Bytes{})), spelled(mine->shared(u).value_or(Bytes{})));
     }
 }
 
@@ -177,8 +177,8 @@ TRIAL("Ciphers: AES-256-GCM per the vectors from the GCM specification") {
     const Bytes zero_key(32);
     const Bytes zero_nonce(12);
 
-    same(spelled(one->sealed(zero_key, zero_nonce, {}, {})), std::string{"530f8afbc74536b9a963b4f1c4cb738b"});
-    same(spelled(one->sealed(zero_key, zero_nonce, {}, Bytes(16))),
+    SAME(spelled(one->sealed(zero_key, zero_nonce, {}, {})), std::string{"530f8afbc74536b9a963b4f1c4cb738b"});
+    SAME(spelled(one->sealed(zero_key, zero_nonce, {}, Bytes(16))),
          std::string{"cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919"});
 
     const Bytes key = lump("feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308");
@@ -186,7 +186,7 @@ TRIAL("Ciphers: AES-256-GCM per the vectors from the GCM specification") {
     const Bytes plain = lump("d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72"
                              "1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b391aafd255");
 
-    same(spelled(one->sealed(key, nonce, {}, plain)),
+    SAME(spelled(one->sealed(key, nonce, {}, plain)),
          std::string{"522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa"
                      "8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662898015ad"
                      "b094dac5d93471bdec1a502270e3cc6c"});
@@ -195,7 +195,7 @@ TRIAL("Ciphers: AES-256-GCM per the vectors from the GCM specification") {
                                "1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39");
     const Bytes extra = lump("feedfacedeadbeeffeedfacedeadbeefabaddad2");
 
-    same(spelled(one->sealed(key, nonce, extra, partial)),
+    SAME(spelled(one->sealed(key, nonce, extra, partial)),
          std::string{"522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa"
                      "8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662"
                      "76fc6ece0f4e1768cddf8853bb2d551b"});
@@ -213,40 +213,40 @@ TRIAL("Ciphers: opening returns the plaintext, a forgery is refused") {
 
     const Bytes made = one->sealed(key, nonce, extra, plain);
 
-    same(made.size(), plain.size() + 16);
+    SAME(made.size(), plain.size() + 16);
 
     const std::optional<Bytes> back = one->opened(key, nonce, extra, made);
 
-    ought(back.has_value() && *back == plain);
+    OUGHT(back.has_value() && *back == plain);
 
     for (const std::size_t at : {std::size_t{0}, plain.size() - 1, plain.size(), made.size() - 1}) {
         Bytes broken = made;
 
         broken[at] ^= std::byte{1};
 
-        ought(!one->opened(key, nonce, extra, broken).has_value());
+        OUGHT(!one->opened(key, nonce, extra, broken).has_value());
     }
 
-    ought(!one->opened(key, nonce, lump("0103"), made).has_value());
-    ought(!one->opened(lump("ff0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"), nonce, extra, made).has_value());
-    ought(!one->opened(key, nonce, extra, Bytes(15)).has_value());
+    OUGHT(!one->opened(key, nonce, lump("0103"), made).has_value());
+    OUGHT(!one->opened(lump("ff0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"), nonce, extra, made).has_value());
+    OUGHT(!one->opened(key, nonce, extra, Bytes(15)).has_value());
 
     // A wrong key or nonce size is the caller's error, not the refusal of a forgery.
-    threw((void)one->sealed(Bytes(16), nonce, extra, plain));
-    threw((void)one->sealed(key, Bytes(11), extra, plain));
-    threw((void)one->opened(key, Bytes(16), extra, made));
+    THREW((void)one->sealed(Bytes(16), nonce, extra, plain));
+    THREW((void)one->sealed(key, Bytes(11), extra, plain));
+    THREW((void)one->opened(key, Bytes(16), extra, made));
 
     const std::optional<Bytes> empty = one->opened(key, nonce, {}, one->sealed(key, nonce, {}, {}));
 
-    ought(empty.has_value() && empty->empty());
+    OUGHT(empty.has_value() && empty->empty());
 }
 
 TRIAL("Ciphers: the seam says what it is") {
     const Seam<CipherProvider> seam{provided()};
 
-    ought(seam.bound());
-    same(std::string{CipherProvider::kind()}, std::string{"Cipher"});
-    ought(!seam.provider().name().empty());
+    OUGHT(seam.bound());
+    SAME(std::string{CipherProvider::kind()}, std::string{"Cipher"});
+    OUGHT(!seam.provider().name().empty());
 }
 
 // The whole thing on real ciphers: an agreement with a long-term key and a channel over loopback.
@@ -282,8 +282,8 @@ TRIAL("Ciphers: a channel with a long-term key over the network, refused with an
             net::Channel::opened(std::move(calling_end), net::keyed(net::Side::calling, key, "twa 1", seam), seam, soon);
 
         if (!alike) {
-            threw(std::move(calling).get());
-            threw(std::move(answering).get());
+            THREW(std::move(calling).get());
+            THREW(std::move(answering).get());
             continue;
         }
 
@@ -293,7 +293,7 @@ TRIAL("Ciphers: a channel with a long-term key over the network, refused with an
         two.send(bytes("dzień dobry"), soon).get();
         one.send(bytes("dobry wieczór"), soon).get();
 
-        ought(one.receive(soon).get() == bytes("dzień dobry"));
-        ought(two.receive(soon).get() == bytes("dobry wieczór"));
+        OUGHT(one.receive(soon).get() == bytes("dzień dobry"));
+        OUGHT(two.receive(soon).get() == bytes("dobry wieczór"));
     }
 }

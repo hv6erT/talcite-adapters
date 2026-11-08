@@ -1,8 +1,8 @@
-# The adapter tests run on `proving` from talcite, because it is the same harness with the same
-# macros. Only what is enabled is collected: the GIF tests come in with ADAPTERS_GIF, and so on for
-# every other adapter that has tests.
+# The adapter tests run on the runner of tal::testing with talcite's `main` and the programs every
+# suite pretends to be. Only what is enabled is collected: the GIF tests come in with ADAPTERS_GIF,
+# and so on for every other adapter that has tests.
 # The check that names quoted in comments exist, and that headers carry no comments, runs always.
-set(ADAPTERS_TEST_SOURCES "${TALCITE_DIR}/test/proving.cpp" naming.cpp)
+set(ADAPTERS_TEST_SOURCES "${TALCITE_DIR}/test/main.cpp" "${TALCITE_DIR}/tal/test/pretending.cpp" naming.cpp)
 
 if(ADAPTERS_GIF)
   list(APPEND ADAPTERS_TEST_SOURCES gifting.cpp)
@@ -55,7 +55,7 @@ add_executable(talcite-adapters-test ${ADAPTERS_TEST_SOURCES})
 # real X25519.
 target_include_directories(talcite-adapters-test PRIVATE "${TALCITE_DIR}/test" "${TALCITE_DIR}/talcite/src")
 
-target_link_libraries(talcite-adapters-test PRIVATE talcite)
+target_link_libraries(talcite-adapters-test PRIVATE talcite tal-testing)
 
 target_compile_definitions(talcite-adapters-test PRIVATE ADAPTERS_TALCITE_DIR="${TALCITE_DIR}")
 

@@ -1,4 +1,4 @@
-#include "proving.hpp"
+#include "tal/testing.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -130,11 +130,11 @@ TRIAL("Archive: a ZIP with deflated members extracts through miniz") {
 
     const archive::Archive got = archive::opened(where, miniz()).get();
 
-    same(got.members().size(), std::size_t{4});
+    SAME(got.members().size(), std::size_t{4});
 
     const stood::path to = nook.where() / "wynik";
 
-    same(got.extracted({archive::Pick{{}, to}}).get().size(), std::size_t{0});
+    SAME(got.extracted({archive::Pick{{}, to}}).get().size(), std::size_t{0});
 
     std::string subtitles;
 
@@ -144,9 +144,9 @@ TRIAL("Archive: a ZIP with deflated members extracts through miniz") {
 
     for (int at = 0; at < 70000; ++at) big += "abc";
 
-    same(read(to / "Heat (1995)" / "Heat.srt"), subtitles);
-    ought(read(to / "Heat (1995)" / "duzy.bin") == big);
-    same(read(to / fs::from_string("\xC5\xBB\xC3\xB3\xC5\x82w.txt")), std::string{"\xC5\xBC\xC3\xB3\xC5\x82w"});
+    SAME(read(to / "Heat (1995)" / "Heat.srt"), subtitles);
+    OUGHT(read(to / "Heat (1995)" / "duzy.bin") == big);
+    SAME(read(to / fs::from_string("\xC5\xBB\xC3\xB3\xC5\x82w.txt")), std::string{"\xC5\xBC\xC3\xB3\xC5\x82w"});
 }
 
 // One byte changed in the deflated data: the inflater or the CRC-32 refuses the member, and no file
@@ -171,8 +171,8 @@ TRIAL("Archive: a damaged deflated member is refused and leaves nothing") {
         refused = true;
     }
 
-    ought(refused);
-    ought(!stood::exists(nook.where() / "duzy.bin"));
+    OUGHT(refused);
+    OUGHT(!stood::exists(nook.where() / "duzy.bin"));
 }
 
 // A .tar.gz from Python: the folder with its time, a pax name with Polish letters, a name past
@@ -185,20 +185,20 @@ TRIAL("Archive: a tar.gz extracts through miniz") {
 
     const archive::Archive got = archive::opened(where, miniz()).get();
 
-    same(got.members().size(), std::size_t{4});
+    SAME(got.members().size(), std::size_t{4});
 
     const stood::path to = nook.where() / "wynik";
 
-    same(got.extracted({archive::Pick{"Ronin (1998)", to}}).get().size(), std::size_t{0});
+    SAME(got.extracted({archive::Pick{"Ronin (1998)", to}}).get().size(), std::size_t{0});
 
     std::string subtitles;
 
     for (int at = 0; at < 500; ++at) subtitles += "Napisy do Ronin\n";
 
-    same(read(to / "Ronin.srt"), subtitles);
-    same(read(to / (std::string(120, 'd') + ".txt")), std::string{"dluga nazwa"});
-    same(read(to / fs::from_string("za\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87.txt")), std::string{"g\xC4\x99\xC5\x9Bl\xC4\x85 ja\xC5\xBA\xC5\x84"});
-    same(fs::modified(to).get().time_since_epoch().count(), std::int64_t{1'600'000'000});
+    SAME(read(to / "Ronin.srt"), subtitles);
+    SAME(read(to / (std::string(120, 'd') + ".txt")), std::string{"dluga nazwa"});
+    SAME(read(to / fs::from_string("za\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87.txt")), std::string{"g\xC4\x99\xC5\x9Bl\xC4\x85 ja\xC5\xBA\xC5\x84"});
+    SAME(fs::modified(to).get().time_since_epoch().count(), std::int64_t{1'600'000'000});
 }
 
 // A .tar.gz cut in the middle of its gzip stream is refused, not read as a shorter archive.
@@ -220,7 +220,7 @@ TRIAL("Archive: a tar.gz cut short is refused") {
         refused = true;
     }
 
-    ought(refused);
+    OUGHT(refused);
 }
 
 // A .tar.gz whose tar ends right after its last member, without the closing zeros, and whose gzip
@@ -241,5 +241,5 @@ TRIAL("Archive: a tar.gz whose gzip ends without its trailer is refused") {
         refused = true;
     }
 
-    ought(refused);
+    OUGHT(refused);
 }

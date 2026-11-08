@@ -1,4 +1,4 @@
-#include "proving.hpp"
+#include "tal/testing.hpp"
 
 #include <cstddef>
 #include <iostream>
@@ -136,21 +136,21 @@ TRIAL("CPace: messages and the shared point per vectors B.1.2–B.1.4") {
     const std::optional<Bytes> ya = net::cpacing::multiplied(seam, scalar_a, g);
     const std::optional<Bytes> yb = net::cpacing::multiplied(seam, scalar_b, g);
 
-    ought(ya.has_value() && yb.has_value());
+    OUGHT(ya.has_value() && yb.has_value());
 
     if (!ya || !yb) return;
 
-    same(spelled(*ya), std::string{"1d13c89278cdadd826f6d8d7f887701430f8380ddc17611cdd6dc989ce0c9f32"});
-    same(spelled(*yb), std::string{"248cccf6d5cdc3646f0ad593f9e6cef4e69d4945f8372e623512ecea32185623"});
+    SAME(spelled(*ya), std::string{"1d13c89278cdadd826f6d8d7f887701430f8380ddc17611cdd6dc989ce0c9f32"});
+    SAME(spelled(*yb), std::string{"248cccf6d5cdc3646f0ad593f9e6cef4e69d4945f8372e623512ecea32185623"});
 
     const std::optional<Bytes> left = net::cpacing::multiplied(seam, scalar_a, *yb);
     const std::optional<Bytes> right = net::cpacing::multiplied(seam, scalar_b, *ya);
 
-    ought(left.has_value() && right.has_value());
+    OUGHT(left.has_value() && right.has_value());
 
     if (left && right) {
-        same(spelled(*left), std::string{"5b067effbdc0b2a0e1d907b21ebb25cfedb96a852179a847c37e43ee71322c6b"});
-        same(spelled(*right), spelled(*left));
+        SAME(spelled(*left), std::string{"5b067effbdc0b2a0e1d907b21ebb25cfedb96a852179a847c37e43ee71322c6b"});
+        SAME(spelled(*right), spelled(*left));
     }
 }
 
@@ -160,7 +160,7 @@ TRIAL("CPace: low-order points per vectors B.1.10") {
     const Seam<CipherProvider> seam{provided()};
     const Bytes s = lump("af46e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449aff");
 
-    for (const std::string_view one : low_order) ought(!net::cpacing::multiplied(seam, s, lump(one)).has_value());
+    for (const std::string_view one : low_order) OUGHT(!net::cpacing::multiplied(seam, s, lump(one)).has_value());
 
     const std::vector<std::pair<std::string_view, std::string_view>> valid{
         {"daffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
@@ -178,9 +178,9 @@ TRIAL("CPace: low-order points per vectors B.1.10") {
     for (const auto& [u, q] : valid) {
         const std::optional<Bytes> made = net::cpacing::multiplied(seam, s, lump(u));
 
-        ought(made.has_value());
+        OUGHT(made.has_value());
 
-        if (made) same(spelled(*made), std::string{q});
+        if (made) SAME(spelled(*made), std::string{q});
     }
 }
 
@@ -196,54 +196,54 @@ TRIAL("CPace: exchange bytes and keys match the specified path") {
 
     const std::optional<Bytes> first = calling->said();
 
-    ought(first.has_value());
+    OUGHT(first.has_value());
 
     if (!first) return;
 
-    same(spelled(*first), std::string{"411268e33bd4592be472fb8fcd9c8d2f9fb5c202535a56d3542e07c4425d4d34"});
-    ought(!calling->said().has_value());
+    SAME(spelled(*first), std::string{"411268e33bd4592be472fb8fcd9c8d2f9fb5c202535a56d3542e07c4425d4d34"});
+    OUGHT(!calling->said().has_value());
 
     answering->heard(*first);
 
     const std::optional<Bytes> second = answering->said();
 
-    ought(second.has_value());
+    OUGHT(second.has_value());
 
     if (!second) return;
 
-    same(spelled(*second),
+    SAME(spelled(*second),
          std::string{"4e1e79f44c6c2938fb16d24f25bffd2067a36094f252b6ffd32b75a3c717eb59"
                      "c4ad962a1b5695858484197310fccf0ba0db6fab5648ff2a408e48c9c1604ac0"
                      "bfebda33db342b3efb7d21b4655111f4f720ecfe0f6a089900a2fd0dacaf25aa"});
-    ought(!answering->ready());
+    OUGHT(!answering->ready());
 
     calling->heard(*second);
 
     const std::optional<Bytes> third = calling->said();
 
-    ought(third.has_value());
+    OUGHT(third.has_value());
 
     if (!third) return;
 
-    same(spelled(*third), std::string{"10c05bdba469ef3a0be8432d6e540b33364db4b450de32ba7f762785de738015"
+    SAME(spelled(*third), std::string{"10c05bdba469ef3a0be8432d6e540b33364db4b450de32ba7f762785de738015"
                                       "1a41d9faffae40a31a3424ddcc914d3c66df32e01d9a2c674c81b4a2ab168ef0"});
-    ought(calling->ready());
+    OUGHT(calling->ready());
 
     answering->heard(*third);
 
-    ought(answering->ready());
+    OUGHT(answering->ready());
 
     const std::string calling_key = "87879e291439f81d3cd59ed4ca64eabe8297a70fe734aaa4638ce8a8e5117a47";
     const std::string answering_key = "81558d359125c28b64e5eda00692e84cb55c25ce7d15cb9127a420552907d8e7";
 
-    same(spelled(calling->keys().sending), calling_key);
-    same(spelled(calling->keys().receiving), answering_key);
-    same(spelled(answering->keys().sending), answering_key);
-    same(spelled(answering->keys().receiving), calling_key);
+    SAME(spelled(calling->keys().sending), calling_key);
+    SAME(spelled(calling->keys().receiving), answering_key);
+    SAME(spelled(answering->keys().sending), answering_key);
+    SAME(spelled(answering->keys().receiving), calling_key);
 
-    ought(!calling->said().has_value());
-    ought(!answering->said().has_value());
-    threw(calling->heard(*third));
+    OUGHT(!calling->said().has_value());
+    OUGHT(!answering->said().has_value());
+    THREW(calling->heard(*third));
 }
 
 TRIAL("CPace: the same password connects, another password or context is refused") {
@@ -256,27 +256,27 @@ TRIAL("CPace: the same password connects, another password or context is refused
 
     talked(*calling, *answering);
 
-    ought(calling->ready() && answering->ready());
-    same(calling->keys().sending.size(), std::size_t{32});
-    ought(calling->keys().sending == answering->keys().receiving);
-    ought(calling->keys().receiving == answering->keys().sending);
-    ought(calling->keys().sending != calling->keys().receiving);
-    threw(static_cast<void>(net::cpace(net::Side::calling, text("x"), "", seam)->keys()));
+    OUGHT(calling->ready() && answering->ready());
+    SAME(calling->keys().sending.size(), std::size_t{32});
+    OUGHT(calling->keys().sending == answering->keys().receiving);
+    OUGHT(calling->keys().receiving == answering->keys().sending);
+    OUGHT(calling->keys().sending != calling->keys().receiving);
+    THREW(static_cast<void>(net::cpace(net::Side::calling, text("x"), "", seam)->keys()));
 
     const auto stranger = net::cpace(net::Side::calling, text("7KQ2-MX4Q"), "twa share 1 Filmy", seam);
     const auto listening = net::cpace(net::Side::answering, text("7KQ2-MX4P"), "twa share 1 Filmy", seam);
 
     listening->heard(*stranger->said());
 
-    threw(stranger->heard(*listening->said()));
-    ought(!stranger->ready());
+    THREW(stranger->heard(*listening->said()));
+    OUGHT(!stranger->ready());
 
     const auto elsewhere = net::cpace(net::Side::calling, text("7KQ2-MX4P"), "twa share 1 Seriale", seam);
     const auto hearing = net::cpace(net::Side::answering, text("7KQ2-MX4P"), "twa share 1 Filmy", seam);
 
     hearing->heard(*elsewhere->said());
 
-    threw(elsewhere->heard(*hearing->said()));
+    THREW(elsewhere->heard(*hearing->said()));
 }
 
 // The answering side checks the calling side's tag: a forged one, or one from another
@@ -298,22 +298,22 @@ TRIAL("CPace: the answering side rejects a foreign tag") {
 
     forged[5] ^= std::byte{1};
 
-    threw(answering->heard(forged));
-    ought(!answering->ready());
-    threw(static_cast<void>(answering->keys()));
+    THREW(answering->heard(forged));
+    OUGHT(!answering->ready());
+    THREW(static_cast<void>(answering->keys()));
 
     Bytes longer = tag;
 
     longer.push_back(std::byte{0});
 
-    threw(answering->heard(longer));
-    threw(answering->heard(Bytes(tag.begin(), tag.end() - 1)));
-    ought(!answering->ready());
+    THREW(answering->heard(longer));
+    THREW(answering->heard(Bytes(tag.begin(), tag.end() - 1)));
+    OUGHT(!answering->ready());
 
     // A refusal breaks nothing: the right tag still completes the exchange.
     answering->heard(tag);
 
-    ought(answering->ready());
+    OUGHT(answering->ready());
 }
 
 // Low-order points in either side's message cause an abort (B.1.10), and so does a wrong length.
@@ -325,31 +325,31 @@ TRIAL("CPace: a low-order point or a wrong length in a message is refused") {
     for (const std::string_view one : low_order) {
         const auto answering = net::cpace(net::Side::answering, text("kod"), "twa share 1", seam);
 
-        threw(answering->heard(lump(one)));
-        ought(!answering->said().has_value());
+        THREW(answering->heard(lump(one)));
+        OUGHT(!answering->said().has_value());
 
         const auto calling = net::cpace(net::Side::calling, text("kod"), "twa share 1", seam);
 
         static_cast<void>(calling->said());
 
-        threw(calling->heard(joined(lump(one), Bytes(64))));
+        THREW(calling->heard(joined(lump(one), Bytes(64))));
     }
 
     const auto answering = net::cpace(net::Side::answering, text("kod"), "twa share 1", seam);
 
-    threw(answering->heard(Bytes(31, std::byte{9})));
+    THREW(answering->heard(Bytes(31, std::byte{9})));
 
     const auto calling = net::cpace(net::Side::calling, text("kod"), "twa share 1", seam);
 
-    threw(calling->heard(Bytes(96, std::byte{9})));
+    THREW(calling->heard(Bytes(96, std::byte{9})));
 
     const auto early = net::cpace(net::Side::calling, text("kod"), "twa share 1", seam);
 
     static_cast<void>(early->said());
 
-    threw(early->heard(Bytes(95, std::byte{9})));
+    THREW(early->heard(Bytes(95, std::byte{9})));
 
-    threw(static_cast<void>(net::cpacing::made(net::Side::calling, text("kod"), "", seam, Bytes(31))));
+    THREW(static_cast<void>(net::cpacing::made(net::Side::calling, text("kod"), "", seam, Bytes(31))));
 }
 
 // The whole thing over loopback: a channel with CPace; with the same password the sides talk, with
@@ -376,8 +376,8 @@ TRIAL("CPace: a channel over the network, refused with another password") {
             net::cpace(net::Side::calling, text(alike ? "7KQ2-MX4P" : "7KQ2-MX4R"), "twa share 1", seam), seam, soon);
 
         if (!alike) {
-            threw(std::move(calling).get());
-            threw(std::move(answering).get());
+            THREW(std::move(calling).get());
+            THREW(std::move(answering).get());
             continue;
         }
 
@@ -387,7 +387,7 @@ TRIAL("CPace: a channel over the network, refused with another password") {
         two.send(text("dzień dobry"), soon).get();
         one.send(text("dobry wieczór"), soon).get();
 
-        ought(one.receive(soon).get() == text("dzień dobry"));
-        ought(two.receive(soon).get() == text("dobry wieczór"));
+        OUGHT(one.receive(soon).get() == text("dzień dobry"));
+        OUGHT(two.receive(soon).get() == text("dobry wieczór"));
     }
 }

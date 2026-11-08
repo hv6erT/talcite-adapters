@@ -1,4 +1,4 @@
-#include "proving.hpp"
+#include "tal/testing.hpp"
 
 #include <cstddef>
 #include <memory>
@@ -150,15 +150,15 @@ struct Pair {
 
     const auto client = adapters::openssl::provider(ours)->client("talcite.test");
 
-    ought(!client->pull().empty());
+    OUGHT(!client->pull().empty());
 
     client->push(Bytes{std::byte{0x15}, std::byte{0x03}, std::byte{0x03}, std::byte{0x00}, std::byte{0x02},
                        std::byte{0x02}, description});
 
     (void)client->pull();
 
-    ought(!client->error().empty());
-    ought(!client->ready());
+    OUGHT(!client->error().empty());
+    OUGHT(!client->ready());
 
     return client->why();
 }
@@ -168,48 +168,48 @@ struct Pair {
 TRIAL("OpenSSL: a successful handshake has no refusal reason") {
     const Pair one = shook(identity_pem);
 
-    same(one.client->error(), std::string{});
-    ought(one.client->ready());
-    same(one.client->why(), net::TlsTrouble::Why::other);
+    SAME(one.client->error(), std::string{});
+    OUGHT(one.client->ready());
+    SAME(one.client->why(), net::TlsTrouble::Why::other);
 }
 
 TRIAL("OpenSSL: a certificate from a foreign authority or a self-signed one is untrusted") {
     const Pair foreign = shook(foreign_pem);
 
-    ought(!foreign.client->ready());
-    same(foreign.client->why(), net::TlsTrouble::Why::untrusted);
+    OUGHT(!foreign.client->ready());
+    SAME(foreign.client->why(), net::TlsTrouble::Why::untrusted);
 
     const Pair single = shook(single_pem);
 
-    ought(!single.client->ready());
-    same(single.client->why(), net::TlsTrouble::Why::untrusted);
+    OUGHT(!single.client->ready());
+    SAME(single.client->why(), net::TlsTrouble::Why::untrusted);
 }
 
 TRIAL("OpenSSL: an expired or not yet valid certificate counts as expired") {
     const Pair expired = shook(expired_pem);
 
-    ought(!expired.client->ready());
-    same(expired.client->why(), net::TlsTrouble::Why::expired);
+    OUGHT(!expired.client->ready());
+    SAME(expired.client->why(), net::TlsTrouble::Why::expired);
 
     const Pair future = shook(future_pem);
 
-    ought(!future.client->ready());
-    same(future.client->why(), net::TlsTrouble::Why::expired);
+    OUGHT(!future.client->ready());
+    SAME(future.client->why(), net::TlsTrouble::Why::expired);
 }
 
 TRIAL("OpenSSL: a certificate for another name") {
     const Pair one = shook(identity_pem, "obcy.test");
 
-    ought(!one.client->ready());
-    same(one.client->why(), net::TlsTrouble::Why::misnamed);
+    OUGHT(!one.client->ready());
+    SAME(one.client->why(), net::TlsTrouble::Why::misnamed);
 }
 
 // handshake_failure (40) and protocol_version (70): the server found no common ciphers or version.
 // Any other alert, here decode_error (50), gives no reason.
 TRIAL("OpenSSL: a server alert for no common ciphers or version") {
-    same(alerted(std::byte{40}), net::TlsTrouble::Why::ciphers);
-    same(alerted(std::byte{70}), net::TlsTrouble::Why::ciphers);
-    same(alerted(std::byte{50}), net::TlsTrouble::Why::other);
+    SAME(alerted(std::byte{40}), net::TlsTrouble::Why::ciphers);
+    SAME(alerted(std::byte{70}), net::TlsTrouble::Why::ciphers);
+    SAME(alerted(std::byte{50}), net::TlsTrouble::Why::other);
 }
 
 // The end of an answer that runs until the connection closes is whole only when the other side
@@ -218,20 +218,20 @@ TRIAL("OpenSSL: a server alert for no common ciphers or version") {
 TRIAL("OpenSSL: the other side's close notice is seen once it has arrived") {
     const Pair one = shook(identity_pem);
 
-    ought(one.client->ready());
-    ought(!one.client->closed());
+    OUGHT(one.client->ready());
+    OUGHT(!one.client->closed());
 
     one.server->close();
 
     Bytes notice = one.server->pull();
 
-    ought(!notice.empty());
-    ought(!one.client->closed());
+    OUGHT(!notice.empty());
+    OUGHT(!one.client->closed());
 
     one.client->push(std::move(notice));
 
-    ought(one.client->read().empty());
-    ought(one.client->closed());
-    ought(!one.server->closed());
-    same(one.client->error(), std::string{});
+    OUGHT(one.client->read().empty());
+    OUGHT(one.client->closed());
+    OUGHT(!one.server->closed());
+    SAME(one.client->error(), std::string{});
 }

@@ -1,4 +1,4 @@
-#include "proving.hpp"
+#include "tal/testing.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -85,14 +85,14 @@ private:
 
     const std::shared_ptr<MetaProvider> provider = adapters::tags::provider(Seam<UnpackProvider>{adapters::miniz::provider()});
 
-    ought(provider->describe(from, made).empty());
+    OUGHT(provider->describe(from, made).empty());
 
     return made;
 }
 
 // The document of a description, or an empty one when there is none (the trial then fails on it).
 [[nodiscard]] meta::Document document_of(const meta::Description& one) {
-    ought(one.document.has_value());
+    OUGHT(one.document.has_value());
 
     return one.document.value_or(meta::Document{});
 }
@@ -590,22 +590,22 @@ TRIAL("PDF: a pdfTeX file — object streams, a cross-reference stream, bookmark
     const meta::Description made = described(lump(from_pdftex));
     const meta::Document document = document_of(made);
 
-    same(made.type, std::string{"application/pdf"});
-    ought(!made.damaged);
-    same(document.version, std::string{"1.5"});
-    same(document.pages, std::uint32_t{2});
-    same(document.sheets, (std::vector<meta::Sheet>{{595.276, 841.89, 2}}));
-    same(document.with_text, std::uint32_t{2});
-    same(document.fonts, std::uint32_t{2});
-    same(document.embedded, std::uint32_t{0});
-    same(document.bookmarks, std::uint32_t{2});
-    same(document.links, std::uint32_t{1});
-    ought(!document.form);
-    ought(!document.encrypted);
-    same(field_of(made, "Title"), std::optional<std::string>{"Próbka"});
-    same(field_of(made, "Producer"), std::optional<std::string>{"pdfTeX-1.40.25"});
-    same(field_of(made, "Trapped"), std::optional<std::string>{"False"});
-    same(made.fields.size(), std::size_t{10});
+    SAME(made.type, std::string{"application/pdf"});
+    OUGHT(!made.damaged);
+    SAME(document.version, std::string{"1.5"});
+    SAME(document.pages, std::uint32_t{2});
+    SAME(document.sheets, (std::vector<meta::Sheet>{{595.276, 841.89, 2}}));
+    SAME(document.with_text, std::uint32_t{2});
+    SAME(document.fonts, std::uint32_t{2});
+    SAME(document.embedded, std::uint32_t{0});
+    SAME(document.bookmarks, std::uint32_t{2});
+    SAME(document.links, std::uint32_t{1});
+    OUGHT(!document.form);
+    OUGHT(!document.encrypted);
+    SAME(field_of(made, "Title"), std::optional<std::string>{"Próbka"});
+    SAME(field_of(made, "Producer"), std::optional<std::string>{"pdfTeX-1.40.25"});
+    SAME(field_of(made, "Trapped"), std::optional<std::string>{"False"});
+    SAME(made.fields.size(), std::size_t{10});
 }
 
 // The ReportLab sample: a page size per page, a title in UTF-16, a font in the resources of every
@@ -614,18 +614,18 @@ TRIAL("PDF: a ReportLab file — a classic table, three page sizes, a title in U
     const meta::Description made = described(lump(from_reportlab));
     const meta::Document document = document_of(made);
 
-    ought(!made.damaged);
-    same(document.version, std::string{"1.3"});
-    same(document.pages, std::uint32_t{3});
-    same(document.sheets, (std::vector<meta::Sheet>{{595.2756, 841.8898, 1}, {792, 612, 1}, {200, 300, 1}}));
-    same(document.with_text, std::uint32_t{3});
-    same(document.fonts, std::uint32_t{1});
-    same(document.embedded, std::uint32_t{0});
-    same(document.bookmarks, std::uint32_t{1});
-    same(document.links, std::uint32_t{1});
-    same(field_of(made, "Title"), std::optional<std::string>{"ReportLab ąę"});
-    same(field_of(made, "Author"), std::optional<std::string>{"anonymous"});
-    same(made.fields.size(), std::size_t{9});
+    OUGHT(!made.damaged);
+    SAME(document.version, std::string{"1.3"});
+    SAME(document.pages, std::uint32_t{3});
+    SAME(document.sheets, (std::vector<meta::Sheet>{{595.2756, 841.8898, 1}, {792, 612, 1}, {200, 300, 1}}));
+    SAME(document.with_text, std::uint32_t{3});
+    SAME(document.fonts, std::uint32_t{1});
+    SAME(document.embedded, std::uint32_t{0});
+    SAME(document.bookmarks, std::uint32_t{1});
+    SAME(document.links, std::uint32_t{1});
+    SAME(field_of(made, "Title"), std::optional<std::string>{"ReportLab ąę"});
+    SAME(field_of(made, "Author"), std::optional<std::string>{"anonymous"});
+    SAME(made.fields.size(), std::size_t{9});
 }
 
 // The encrypted sample says that it is encrypted, and its version, and nothing more.
@@ -637,9 +637,9 @@ TRIAL("PDF: an encrypted file says only that it is encrypted") {
     wanted.version = "1.7";
     wanted.encrypted = true;
 
-    ought(!made.damaged);
-    same(document_of(made), wanted);
-    ought(made.fields.empty());
+    OUGHT(!made.damaged);
+    SAME(document_of(made), wanted);
+    OUGHT(made.fields.empty());
 }
 
 // The assembled document of four pages with a classic table: inheritance down the page tree, the
@@ -653,9 +653,9 @@ TRIAL("PDF: a classic file — inherited sizes, rotation, crop, user unit, fonts
 
     const meta::Description made = described(one.bytes());
 
-    ought(!made.damaged);
-    same(document_of(made), filled_document());
-    same(made.fields, filled_fields());
+    OUGHT(!made.damaged);
+    SAME(document_of(made), filled_document());
+    SAME(made.fields, filled_fields());
 }
 
 // An incremental update: a new information dictionary and a page added under the root; the
@@ -674,10 +674,10 @@ TRIAL("PDF: an incremental update — the newer section wins, the older trailer 
     const meta::Description made = described(one.bytes());
     const meta::Document document = document_of(made);
 
-    ought(!made.damaged);
-    same(document.pages, std::uint32_t{5});
-    same(document.sheets.size(), std::size_t{4});
-    same(made.fields, (std::vector<meta::Field>{info("Title", "Nowy")}));
+    OUGHT(!made.damaged);
+    SAME(document.pages, std::uint32_t{5});
+    SAME(document.sheets.size(), std::size_t{4});
+    SAME(made.fields, (std::vector<meta::Field>{info("Title", "Nowy")}));
 }
 
 // PDF 1.5 the way writers make it: the pages, fonts and bookmarks inside an object stream, and a
@@ -700,14 +700,14 @@ TRIAL("PDF: an object stream and a cross-reference stream, with and without the 
         const meta::Description made = described(one.bytes());
         const meta::Document document = document_of(made);
 
-        ought(!made.damaged);
-        same(document.version, std::string{"1.5"});
-        same(document.pages, std::uint32_t{2});
-        same(document.sheets, (std::vector<meta::Sheet>{{100, 200, 2}}));
-        same(document.with_text, std::uint32_t{1});
-        same(document.fonts, std::uint32_t{1});
-        same(document.bookmarks, std::uint32_t{1});
-        same(made.fields, filled_fields());
+        OUGHT(!made.damaged);
+        SAME(document.version, std::string{"1.5"});
+        SAME(document.pages, std::uint32_t{2});
+        SAME(document.sheets, (std::vector<meta::Sheet>{{100, 200, 2}}));
+        SAME(document.with_text, std::uint32_t{1});
+        SAME(document.fonts, std::uint32_t{1});
+        SAME(document.bookmarks, std::uint32_t{1});
+        SAME(made.fields, filled_fields());
     }
 }
 
@@ -739,9 +739,9 @@ TRIAL("PDF: a hybrid file — the table marks packed objects free, /XRefStm plac
     const meta::Description made = described(bytes_of(text));
     const meta::Document document = document_of(made);
 
-    ought(!made.damaged);
-    same(document.pages, std::uint32_t{1});
-    same(document.sheets, (std::vector<meta::Sheet>{{300, 400, 1}}));
+    OUGHT(!made.damaged);
+    SAME(document.pages, std::uint32_t{1});
+    SAME(document.sheets, (std::vector<meta::Sheet>{{300, 400, 1}}));
 }
 
 // A cross-reference that lies, and none at all: the file is scanned, the same document comes out,
@@ -759,15 +759,15 @@ TRIAL("PDF: a lying or missing cross-reference is rebuilt from a scan, and the f
 
     const meta::Description wrong = described(bytes_of(text));
 
-    ought(wrong.damaged);
-    same(document_of(wrong), filled_document());
-    same(wrong.fields, filled_fields());
+    OUGHT(wrong.damaged);
+    SAME(document_of(wrong), filled_document());
+    SAME(wrong.fields, filled_fields());
 
     std::string cut = text.substr(0, table);
     const meta::Description missing = described(bytes_of(cut + "trailer\n<< /Root 1 0 R /Info 50 0 R >>\n%%EOF\n"));
 
-    ought(missing.damaged);
-    same(document_of(missing), filled_document());
+    OUGHT(missing.damaged);
+    SAME(document_of(missing), filled_document());
 
     Assembly packed{"1.5"};
 
@@ -778,8 +778,8 @@ TRIAL("PDF: a lying or missing cross-reference is rebuilt from a scan, and the f
     std::string streamless = packed.text() + "%%EOF\n";
     const meta::Description scanned = described(bytes_of(streamless));
 
-    ought(scanned.damaged);
-    same(document_of(scanned).pages, std::uint32_t{1});
+    OUGHT(scanned.damaged);
+    SAME(document_of(scanned).pages, std::uint32_t{1});
 }
 
 // Junk before the header, with the offsets counted from the header, as some writers make it: the
@@ -792,9 +792,9 @@ TRIAL("PDF: junk before the header shifts the offsets, and the file is whole") {
 
     const meta::Description made = described(one.bytes());
 
-    same(made.type, std::string{"application/pdf"});
-    ought(!made.damaged);
-    same(document_of(made), filled_document());
+    SAME(made.type, std::string{"application/pdf"});
+    OUGHT(!made.damaged);
+    SAME(document_of(made), filled_document());
 }
 
 // An encrypted file without object streams, whose pages could be read, says no more than one with
@@ -813,8 +813,8 @@ TRIAL("PDF: an encrypted file without object streams says only that it is encryp
     wanted.version = "1.4";
     wanted.encrypted = true;
 
-    same(document_of(made), wanted);
-    ought(made.fields.empty());
+    SAME(document_of(made), wanted);
+    OUGHT(made.fields.empty());
 }
 
 // Loops: a page tree whose node is its own kid and whose kid is its parent, and bookmarks in a
@@ -834,9 +834,9 @@ TRIAL("PDF: loops in the page tree and the bookmarks end, and the file is damage
     const meta::Description made = described(one.bytes());
     const meta::Document document = document_of(made);
 
-    ought(made.damaged);
-    same(document.pages, std::uint32_t{1});
-    same(document.bookmarks, std::uint32_t{2});
+    OUGHT(made.damaged);
+    SAME(document.pages, std::uint32_t{1});
+    SAME(document.bookmarks, std::uint32_t{2});
 }
 
 // The limits hold against a file made to break a reader, which has no cross-reference, so all
@@ -860,9 +860,9 @@ TRIAL("PDF: deep nesting, a deep tree, huge counts, bad streams and lying length
     const meta::Description made = described(bytes_of(one.text() + "%%EOF\n"));
     const meta::Document document = document_of(made);
 
-    ought(made.damaged);
-    same(document.pages, std::uint32_t{0});
-    same(document.bookmarks, std::uint32_t{0});
+    OUGHT(made.damaged);
+    SAME(document.pages, std::uint32_t{0});
+    SAME(document.bookmarks, std::uint32_t{0});
 }
 
 // The syntax: numbers the standard does not allow but writers make, names with #, literal strings
@@ -874,41 +874,41 @@ TRIAL("PDF: the syntax of objects as writers really make it") {
 
     const std::optional<pdf::Object> made = syntax.object();
 
-    ought(made.has_value());
+    OUGHT(made.has_value());
 
     const pdf::Array* list = made ? pdf::array_of(*made) : nullptr;
 
-    ought(list != nullptr && list->size() == 16);
+    OUGHT(list != nullptr && list->size() == 16);
 
     if (list == nullptr || list->size() != 16) return;
 
-    same(pdf::integer_of((*list)[0]), std::optional<std::int64_t>{-3});
-    same(pdf::integer_of((*list)[1]), std::optional<std::int64_t>{4});
-    same(pdf::number_of((*list)[2]), std::optional<double>{1.2});
-    same(pdf::number_of((*list)[3]), std::optional<double>{0.5});
-    same(pdf::number_of((*list)[4]), std::optional<double>{-0.25});
-    same(pdf::number_of((*list)[5]), std::optional<double>{4});
-    same(pdf::integer_of((*list)[6]), std::optional<std::int64_t>{0});
-    ought(std::holds_alternative<double>((*list)[7].value));
-    same(pdf::name_of((*list)[8])->text, std::string{"A B"});
-    same(pdf::name_of((*list)[9])->text, std::string{"C#2"});
-    same(*pdf::string_of((*list)[10]), std::string{"a(b)cdA\x07\n"});
-    same(*pdf::string_of((*list)[11]), std::string{"a`"});
-    same(pdf::ref_of((*list)[12]), (std::optional<pdf::Ref>{pdf::Ref{1, 0}}));
-    same(pdf::integer_of((*list)[13]), std::optional<std::int64_t>{2});
-    ought(std::holds_alternative<bool>((*list)[14].value));
-    ought(std::holds_alternative<pdf::Null>((*list)[15].value));
+    SAME(pdf::integer_of((*list)[0]), std::optional<std::int64_t>{-3});
+    SAME(pdf::integer_of((*list)[1]), std::optional<std::int64_t>{4});
+    SAME(pdf::number_of((*list)[2]), std::optional<double>{1.2});
+    SAME(pdf::number_of((*list)[3]), std::optional<double>{0.5});
+    SAME(pdf::number_of((*list)[4]), std::optional<double>{-0.25});
+    SAME(pdf::number_of((*list)[5]), std::optional<double>{4});
+    SAME(pdf::integer_of((*list)[6]), std::optional<std::int64_t>{0});
+    OUGHT(std::holds_alternative<double>((*list)[7].value));
+    SAME(pdf::name_of((*list)[8])->text, std::string{"A B"});
+    SAME(pdf::name_of((*list)[9])->text, std::string{"C#2"});
+    SAME(*pdf::string_of((*list)[10]), std::string{"a(b)cdA\x07\n"});
+    SAME(*pdf::string_of((*list)[11]), std::string{"a`"});
+    SAME(pdf::ref_of((*list)[12]), (std::optional<pdf::Ref>{pdf::Ref{1, 0}}));
+    SAME(pdf::integer_of((*list)[13]), std::optional<std::int64_t>{2});
+    OUGHT(std::holds_alternative<bool>((*list)[14].value));
+    OUGHT(std::holds_alternative<pdf::Null>((*list)[15].value));
 }
 
 // Text strings: PDFDocEncoding with its own characters, UTF-16 in both orders after their marks,
 // with a language code taken out, UTF-8 after its mark (PDF 2.0), an undefined code.
 TRIAL("PDF: text strings in PDFDocEncoding, UTF-16 and UTF-8") {
-    same(pdf::text_of("\x80\x84\x93\x95\x9B\xA0 \x18"), std::string{"•—ﬁŁł€ ˘"});
-    same(pdf::text_of(std::string_view{"\xFE\xFF\x00\x41\x01\x42", 6}), std::string{"Ał"});
-    same(pdf::text_of(std::string_view{"\xFF\xFE\x41\x00\x42\x01", 6}), std::string{"Ał"});
-    same(pdf::text_of(std::string_view{"\xFE\xFF\x00\x1B\x70\x6C\x00\x1B\x00\x41", 10}), std::string{"A"});
-    same(pdf::text_of("\xEF\xBB\xBFza\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87"), std::string{"zażółć"});
-    same(pdf::text_of("a\x7F"), std::string{"a\xEF\xBF\xBD"});
+    SAME(pdf::text_of("\x80\x84\x93\x95\x9B\xA0 \x18"), std::string{"•—ﬁŁł€ ˘"});
+    SAME(pdf::text_of(std::string_view{"\xFE\xFF\x00\x41\x01\x42", 6}), std::string{"Ał"});
+    SAME(pdf::text_of(std::string_view{"\xFF\xFE\x41\x00\x42\x01", 6}), std::string{"Ał"});
+    SAME(pdf::text_of(std::string_view{"\xFE\xFF\x00\x1B\x70\x6C\x00\x1B\x00\x41", 10}), std::string{"A"});
+    SAME(pdf::text_of("\xEF\xBB\xBFza\xC5\xBC\xC3\xB3\xC5\x82\xC4\x87"), std::string{"zażółć"});
+    SAME(pdf::text_of("a\x7F"), std::string{"a\xEF\xBF\xBD"});
 }
 
 // A cut or a flipped byte anywhere in the samples gives a description, never a crash or a hang;
@@ -930,5 +930,5 @@ TRIAL("PDF: every truncation and every flipped byte of the samples") {
 
     const Bytes half = lump(from_pdftex.substr(0, from_pdftex.size() / 2));
 
-    same(described(half).type, std::string{"application/pdf"});
+    SAME(described(half).type, std::string{"application/pdf"});
 }

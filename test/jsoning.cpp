@@ -1,4 +1,4 @@
-#include "proving.hpp"
+#include "tal/testing.hpp"
 
 #include <cstddef>
 #include <string>
@@ -46,13 +46,13 @@ TRIAL("JSON: a name with syntax characters is data, not syntax") {
     const json::Value one{json::Object{{"name", json::Value{hostile}}}};
     const std::string written = spelling(codec.encoded(one));
 
-    ought(written.find("\"evil\": true") == std::string::npos);
+    OUGHT(written.find("\"evil\": true") == std::string::npos);
 
     const json::Value back = codec.decoded(spelt(written));
 
-    ought(back == one);
-    same(back.object()->size(), std::size_t{1});
-    same(*json::member(back, "name")->string(), hostile);
+    OUGHT(back == one);
+    SAME(back.object()->size(), std::size_t{1});
+    SAME(*json::member(back, "name")->string(), hostile);
 }
 
 TRIAL("JSON: a string that is not UTF-8 is refused with a message, a stored path goes through") {
@@ -68,13 +68,13 @@ TRIAL("JSON: a string that is not UTF-8 is refused with a message, a stored path
         refused = true;
     }
 
-    ought(refused);
+    OUGHT(refused);
 
 #ifndef _WIN32
     const std::string kept = fs::stored(fs::path{latin});
     const json::Value back = codec.decoded(codec.encoded(json::Value{json::Object{{"at", json::Value{kept}}}}));
 
-    ought(fs::restored(*json::member(back, "at")->string()) == fs::path{latin});
+    OUGHT(fs::restored(*json::member(back, "at")->string()) == fs::path{latin});
 #endif
 }
 
@@ -110,7 +110,7 @@ TRIAL("JSON: nesting and size have a limit") {
                       std::string{why.what()}.find("larger") != std::string::npos;
         }
 
-        ought(refused);
+        OUGHT(refused);
     }
 
     bool large = false;
@@ -121,7 +121,7 @@ TRIAL("JSON: nesting and size have a limit") {
         large = std::string{why.what()}.find("larger") != std::string::npos;
     }
 
-    ought(large);
+    OUGHT(large);
 
     // The default limit lets ordinary files through, and a hundred thousand brackets are refused
     // instead of overflowing the stack.
@@ -137,5 +137,5 @@ TRIAL("JSON: nesting and size have a limit") {
         deep = true;
     }
 
-    ought(deep);
+    OUGHT(deep);
 }
