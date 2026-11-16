@@ -53,7 +53,7 @@ endif()
 # cipher and TLS in tal's own trials.
 if(NOT WIN32 AND ADAPTERS_OPENSSL)
   list(APPEND ADAPTERS_TEST_SOURCES ../tal/test/opening.cpp "${TALCITE_DIR}/tal/test/ciphering.cpp" "${TALCITE_DIR}/tal/test/certificates.cpp"
-       "${TALCITE_DIR}/tal/test/handshaking.cpp")
+       "${TALCITE_DIR}/tal/test/handshaking.cpp" "${TALCITE_DIR}/tal/test/agreeing.cpp")
 endif()
 
 add_executable(talcite-adapters-test ${ADAPTERS_TEST_SOURCES})
