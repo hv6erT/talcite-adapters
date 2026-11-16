@@ -49,6 +49,13 @@ if(NOT WIN32 AND ADAPTERS_OPENSSL)
   list(APPEND ADAPTERS_TEST_SOURCES summing.cpp handshaking.cpp)
 endif()
 
+# The adapter of OpenSSL for tal, against the trials its ports share with Windows's built-in
+# cipher and TLS in tal's own trials.
+if(NOT WIN32 AND ADAPTERS_OPENSSL)
+  list(APPEND ADAPTERS_TEST_SOURCES ../tal/test/opening.cpp "${TALCITE_DIR}/tal/test/ciphering.cpp" "${TALCITE_DIR}/tal/test/certificates.cpp"
+       "${TALCITE_DIR}/tal/test/handshaking.cpp")
+endif()
+
 add_executable(talcite-adapters-test ${ADAPTERS_TEST_SOURCES})
 
 # The private CPace header from talcite, so that the vectors can check the intermediate steps on a
@@ -86,7 +93,8 @@ endif()
 if(WIN32 AND ADAPTERS_CNG)
   target_link_libraries(talcite-adapters-test PRIVATE talcite-cng)
 elseif(NOT WIN32 AND ADAPTERS_OPENSSL)
-  target_link_libraries(talcite-adapters-test PRIVATE talcite-openssl)
+  target_link_libraries(talcite-adapters-test PRIVATE talcite-openssl tal-openssl)
+  target_include_directories(talcite-adapters-test PRIVATE "${TALCITE_DIR}/tal/test")
 endif()
 
 if(WIN32)

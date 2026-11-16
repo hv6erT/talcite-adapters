@@ -128,6 +128,7 @@ endif()
 
 if(ADAPTERS_OPENSSL)
   add_subdirectory(openssl)
+  add_subdirectory(tal/openssl)
 endif()
 
 if(ADAPTERS_SCHANNEL)
