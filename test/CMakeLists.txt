@@ -56,6 +56,11 @@ if(NOT WIN32 AND ADAPTERS_OPENSSL)
        "${TALCITE_DIR}/tal/test/handshaking.cpp" "${TALCITE_DIR}/tal/test/agreeing.cpp")
 endif()
 
+# Images: the adapter of stb_image for tal-media, on files of other encoders.
+if(ADAPTERS_STB)
+  list(APPEND ADAPTERS_TEST_SOURCES ../tal/test/decoding.cpp)
+endif()
+
 add_executable(talcite-adapters-test ${ADAPTERS_TEST_SOURCES})
 
 # The private CPace header from talcite, so that the vectors can check the intermediate steps on a
@@ -72,6 +77,10 @@ endif()
 
 if(ADAPTERS_SCHANNEL)
   target_link_libraries(talcite-adapters-test PRIVATE talcite-schannel)
+endif()
+
+if(ADAPTERS_STB)
+  target_link_libraries(talcite-adapters-test PRIVATE tal-stb)
 endif()
 
 if(ADAPTERS_TAGS)

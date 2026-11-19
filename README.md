@@ -23,7 +23,16 @@ nothing it does not use.
 | `ADAPTERS_TAGS` | `talcite-tags` | `tags::provider(unpacking)` | embedded tags of audio files and the structure of PDF documents (`MetaProvider`) | any |
 | `ADAPTERS_MINIZ` | `talcite-miniz` | `miniz::provider()` | unpacking gzip, zlib and raw DEFLATE in pieces (`UnpackProvider`) | any |
 
-All functions are in the namespace `talcite::adapters`. Notes:
+The adapters for tal, talcite.next's library, are in the namespace `tal::adapters` and bind tal's
+ports:
+
+| Option | Target | Function | Provides | Platform |
+|---|---|---|---|---|
+| `ADAPTERS_OPENSSL` | `tal-openssl` | `openssl::cipher()` | X25519 and AES-256-GCM (`crypto::Cipher`) | any, system OpenSSL |
+| | | `openssl::tls()` | TLS 1.2 and 1.3 (`net::Tls`) | |
+| `ADAPTERS_STB` | `tal-stb` | `stb::decoding()` | PNG, JPEG and BMP images (`media::Decoding`); GIF is tal-media's own | any |
+
+All other functions are in the namespace `talcite::adapters`. Notes:
 
 - OpenSSL TLS accepts TLS 1.2 or newer, checks the host name and uses the system certificate store
   unless other trusted certificates are given in its `Setting`.

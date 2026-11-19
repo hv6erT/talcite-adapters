@@ -153,6 +153,7 @@ endif()
 
 if(ADAPTERS_STB)
   add_subdirectory(stb)
+  add_subdirectory(tal/stb)
 endif()
 
 if(ADAPTERS_TAGS)
