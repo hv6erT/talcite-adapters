@@ -11,10 +11,12 @@
 
 #include "tal/trouble.hpp"
 
-// stb_image 2.30, a single header, public domain, built with the three formats tal-media leaves to
-// an adapter: GIF has its own decoder there, and every other decoder inside stb would be attack
-// surface for a foreign file that nobody here needs. The header's warnings are silenced around the
-// include alone, because it is not our code and not our rules.
+// stb_image 2.30, a single header, public domain, built with three formats: PNG and JPEG, which it
+// may decode instead of tal-media's own, and BMP, which tal-media does not decode; GIF stays with
+// tal-media's own decoder, and every other decoder inside stb would be attack surface for a
+// foreign file that nobody here needs. The adapter takes these three formats alone, so a chain
+// with tal-media's decoders after it (`media::Chain`) keeps GIF theirs. The header's warnings are
+// silenced around the include alone, because it is not our code and not our rules.
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_STATIC
 #define STBI_NO_STDIO
@@ -69,6 +71,13 @@ class Stb : public media::Decoding {
 public:
     // The name of this adapter, with the version of the built-in stb_image.
     std::string_view name() const override { return "stb_image 2.30"; }
+
+    // Whether `head` starts a PNG, a JPEG or a BMP, as tal-media recognizes them.
+    bool takes(std::span<const std::byte> head) const override {
+        const media::Format format = media::format_of(head);
+
+        return format == media::Format::png || format == media::Format::jpeg || format == media::Format::bmp;
+    }
 
     // The PNG, JPEG or BMP `given` as one frame of RGBA for `each`, with no delay. Throws
     // `Trouble`: full for a file over 2 GiB or a canvas over `ceiling`, malformed for what stb

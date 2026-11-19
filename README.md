@@ -30,7 +30,7 @@ ports:
 |---|---|---|---|---|
 | `ADAPTERS_OPENSSL` | `tal-openssl` | `openssl::cipher()` | X25519 and AES-256-GCM (`crypto::Cipher`) | any, system OpenSSL |
 | | | `openssl::tls()` | TLS 1.2 and 1.3 (`net::Tls`) | |
-| `ADAPTERS_STB` | `tal-stb` | `stb::decoding()` | PNG, JPEG and BMP images (`media::Decoding`); GIF is tal-media's own | any |
+| `ADAPTERS_STB` | `tal-stb` | `stb::decoding()` | PNG, JPEG and BMP images (`media::Decoding`), chained before tal-media's own (`media::Chain`), which keep GIF | any |
 
 All other functions are in the namespace `talcite::adapters`. Notes:
 

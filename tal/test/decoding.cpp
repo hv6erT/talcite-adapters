@@ -186,3 +186,19 @@ TRIAL("tal stb: damage is malformed with stb's reason, a canvas over the ceiling
 
     OUGHT(said == "none" || said.rfind("malformed: stb_image: ", 0) == 0);
 }
+
+// The adapter takes PNG, JPEG and BMP, and no GIF; chained before tal-media's own decoders it
+// decodes a BMP, which theirs do not, while a GIF still goes to theirs.
+TRIAL("tal stb: PNG, JPEG and BMP taken; chained before ours, a GIF stays ours") {
+    const std::shared_ptr<tal::media::Decoding> stb = tal::adapters::stb::decoding();
+    const auto chain = std::make_shared<tal::media::Chain>(std::vector<std::shared_ptr<tal::media::Decoding>>{stb, tal::media::Decoding::builtin()});
+    const Bytes dot = lump("47494638396101000100800000000000ffffff2c00000000010001000002024401003b");
+    tal::Loop loop;
+
+    for (const std::string_view hex : {clear, plain, solid}) OUGHT(stb->takes(lump(hex)));
+
+    OUGHT(!stb->takes(dot));
+    OUGHT(!tal::media::Decoding::builtin()->takes(lump(plain)));
+    OUGHT(tal::wait(loop, tal::media::decoded(lump(plain), Size{}, tal::Optional<tal::media::Decoding>{chain})).size() == (Size{3, 2}));
+    OUGHT(tal::wait(loop, tal::media::decoded(dot, Size{}, tal::Optional<tal::media::Decoding>{chain})).size() == (Size{1, 1}));
+}
