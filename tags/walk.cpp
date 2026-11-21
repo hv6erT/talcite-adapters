@@ -6,11 +6,11 @@
 
 #include "talcite/encoding.hpp"
 
-// Shared parsing tools, private to the adapter. Each format has its own file (`id3.cpp`,
-// `ape.cpp`, `mpeg.cpp`, `flac.cpp`, `ogg.cpp`, `mp4.cpp`, `wavpack.cpp`, `matroska.cpp`,
-// `avi.cpp`); this one holds what more than one of them uses: a cursor over the file, bytes in memory posing as a file, the result
-// collector, text decoding and image recognition. `tags.cpp` recognizes the container and calls the
-// parsers in file order.
+// Shared parsing tools, private to the adapter. Each format has its own file (`id3.cpp`, `ape.cpp`,
+// `mpeg.cpp`, `flac.cpp`, `ogg.cpp`, `mp4.cpp`, `wavpack.cpp`, `matroska.cpp`, `avi.cpp`); this one
+// holds what more than one of them uses: a cursor over the file, bytes in memory posing as a file,
+// the result collector, text decoding and image recognition. `tags.cpp` recognizes the container
+// and calls the parsers in file order.
 //
 // Limits: a foreign file states its own sizes (ID3 up to 256 MB, a FLAC block up to 16 MB, an MP4
 // atom up to exabytes), and none of them is trusted when allocating memory. A single string over a
@@ -28,7 +28,7 @@ constexpr std::size_t window = 64 * 1024;
 
 }
 
-// --- Walk -----------------------------------------------------------------------------------------
+// --- Walk ----------------------------------------------------------------------------------------
 
 // A cursor over the file with a single spoil flag, like `Reader` in the GIF decoder: a read past
 // the bound sets `spoiled`, returns zeros and never clears, so a parser checks one bit once per
@@ -234,7 +234,7 @@ Walk Walk::part(std::uintmax_t much) {
     return made;
 }
 
-// --- Held -----------------------------------------------------------------------------------------
+// --- Held ----------------------------------------------------------------------------------------
 
 // Bytes in memory as a file (after undoing ID3 unsynchronization, after assembling an Ogg packet,
 // after decoding base64), so that the same parsers run over a file and over a piece of memory.
@@ -250,7 +250,7 @@ Bytes Held::read(std::uintmax_t at, std::size_t much) {
                  bytes_.begin() + static_cast<std::ptrdiff_t>(from + taken));
 }
 
-// --- Gathered -------------------------------------------------------------------------------------
+// --- Gathered ------------------------------------------------------------------------------------
 
 // The result collector. The same parsers serve both describing a file and handing out a picture:
 // when describing, pictures are only entered into the list; when handing out, the number `wanted`

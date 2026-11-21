@@ -20,8 +20,8 @@ using namespace talcite;
 namespace {
 
 // Tests of our metadata parser. The sample files were written by other people's tools (audio and
-// video by ffmpeg, tags by mutagen) and are kept here as bytes, for the same reason as the GIF files
-// next door: a description would only check our parser against our own encoder, which proves
+// video by ffmpeg, tags by mutagen) and are kept here as bytes, for the same reason as the GIF
+// files next door: a description would only check our parser against our own encoder, which proves
 // nothing. The expected fields, pictures and properties were matched against mutagen (fields, and
 // pictures to the byte) and ffprobe (sample rate, channels, bit depth, the durations of the video
 // files) once, outside the tests, on a larger set; here we make sure that what was matched does not

@@ -77,8 +77,8 @@ void stream_read(Walk& body, Heard& heard) {
 
     if (body.spoiled() || scale == 0 || rate == 0 || length == 0) return;
 
-    // In floating point: the length and the scale are 32-bit each, and their product with a thousand
-    // does not fit in 64 bits.
+    // In floating point: the length and the scale are 32-bit each, and their product with a
+    // thousand does not fit in 64 bits.
     const double lasting = static_cast<double>(length) * static_cast<double>(scale) * 1000.0 / static_cast<double>(rate);
 
     if (lasting < longest) heard.stream = std::chrono::milliseconds{static_cast<std::int64_t>(lasting)};

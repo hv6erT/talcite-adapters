@@ -467,7 +467,7 @@ std::uintmax_t id3v2(Walk& walk, Gathered& out) {
     return walk.at();
 }
 
-// --- ID3v1 ----------------------------------------------------------------------------------------
+// --- ID3v1 ---------------------------------------------------------------------------------------
 
 // ID3v1 (and 1.1) in the last 128 bytes before `end`; returns the new end (the start of the tag),
 // or `end` when there is no tag. While the bytes of a picture are wanted, only the end is computed.

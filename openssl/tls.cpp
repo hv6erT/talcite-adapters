@@ -83,8 +83,8 @@ public:
         rbio_ = BIO_new(BIO_s_mem());
         wbio_ = BIO_new(BIO_s_mem());
 
-        // Without both buffers the session is unusable: everything made so far goes, so that no call
-        // reaches OpenSSL with a missing buffer and nothing leaks (freeing null is allowed).
+        // Without both buffers the session is unusable: everything made so far goes, so that no
+        // call reaches OpenSSL with a missing buffer and nothing leaks (freeing null is allowed).
         if (rbio_ == nullptr || wbio_ == nullptr) {
             amiss_ = spoken();
 
@@ -117,7 +117,8 @@ public:
 
     // Frees the SSL object together with its BIOs.
     ~Session() override {
-        // The BIOs already belong to the SSL object; freeing them separately would be a double free.
+        // The BIOs already belong to the SSL object; freeing them separately would be a double
+        // free.
         if (ssl_ != nullptr) SSL_free(ssl_);
     }
 

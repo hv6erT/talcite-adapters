@@ -24,8 +24,8 @@ using namespace talcite;
 
 // Archives with real compression, through miniz: a ZIP and a .tar.gz made by Python's zipfile,
 // tarfile and gzip modules (written out as hex), with a deflated member larger than one piece of
-// the reader, a stored one with a UTF-8 name, a folder, a pax name and a long one. A deflated member
-// with one byte changed must be refused, and leave nothing behind.
+// the reader, a stored one with a UTF-8 name, a folder, a pax name and a long one. A deflated
+// member with one byte changed must be refused, and leave nothing behind.
 
 namespace {
 

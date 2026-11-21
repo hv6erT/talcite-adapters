@@ -52,7 +52,8 @@ namespace {
 constexpr DWORD revocation_ignored = 0x00000080;
 
 // The longest wait, in milliseconds, for revocation lists and OCSP responses for certificates from
-// the Windows store. A missing answer does not block the handshake, so waiting longer gains nothing.
+// the Windows store. A missing answer does not block the handshake, so waiting longer gains
+// nothing.
 constexpr DWORD revocation_patience = 5000;
 
 // The code as 0x and eight uppercase hexadecimal digits, the form in which Windows documents its
@@ -551,9 +552,9 @@ public:
     [[nodiscard]] net::TlsTrouble::Why why() const override { return why_; }
 
 private:
-    // One handshake step: `InitializeSecurityContextW` on the client, `AcceptSecurityContext` on the
-    // server. Everything Schannel wants to send goes to `outbound_`; consumed input is removed from
-    // `inbound_`, and an unconsumed tail (`SECBUFFER_EXTRA`) stays for the next step.
+    // One handshake step: `InitializeSecurityContextW` on the client, `AcceptSecurityContext` on
+    // the server. Everything Schannel wants to send goes to `outbound_`; consumed input is removed
+    // from `inbound_`, and an unconsumed tail (`SECBUFFER_EXTRA`) stays for the next step.
     SECURITY_STATUS stepped(SecBufferDesc* input) {
         SecBuffer out[2]{{0, SECBUFFER_TOKEN, nullptr}, {0, SECBUFFER_ALERT, nullptr}};
         SecBufferDesc output{SECBUFFER_VERSION, 2, out};
@@ -595,8 +596,8 @@ private:
     }
 
     // Runs the handshake as far as the input that has already arrived allows. The client starts
-    // with no input; the server waits for the first bytes. The same loop processes the messages that
-    // come after the handshake (`SEC_I_RENEGOTIATE`, in TLS 1.3 for example session tickets).
+    // with no input; the server waits for the first bytes. The same loop processes the messages
+    // that come after the handshake (`SEC_I_RENEGOTIATE`, in TLS 1.3 for example session tickets).
     void shaken() {
         for (;;) {
             if (inbound_.empty() && (begun_ || !client_)) return;

@@ -15,9 +15,9 @@
 
 using namespace talcite;
 
-// The miniz adapter on gzip and raw DEFLATE: samples made by Python's gzip and zlib modules (written
-// out as hex), a long stream built here from stored blocks, fed whole and in small pieces, and
-// damaged data, which must be refused rather than give a shorter output.
+// The miniz adapter on gzip and raw DEFLATE: samples made by Python's gzip and zlib modules
+// (written out as hex), a long stream built here from stored blocks, fed whole and in small pieces,
+// and damaged data, which must be refused rather than give a shorter output.
 
 namespace {
 
@@ -91,8 +91,8 @@ Bytes stored(const Bytes& given) {
     return made;
 }
 
-// Unpacks the bytes fed in pieces of `piece` bytes and says whether the stream ended; the text of the
-// output goes to `into`.
+// Unpacks the bytes fed in pieces of `piece` bytes and says whether the stream ended; the text of
+// the output goes to `into`.
 bool unpacked(Packing which, const Bytes& given, std::size_t piece, std::string& into) {
     const Seam<UnpackProvider> seam{adapters::miniz::provider()};
     const std::unique_ptr<Unpacking> one = seam.provider().started(which);
