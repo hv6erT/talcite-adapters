@@ -21,11 +21,12 @@
 
 #include "libarchive.hpp"
 
+
 // The adapter of libarchive for tal's port of archives: every format it writes written and read
-// back through it, names in UTF-8, times, rights, folders and a member longer than one piece;
-// tar through bzip2 and zstd, written by libarchive itself; zips locked by a password the
-// traditional way and with AES; and hostile archives — names climbing out or starting at the
-// root, links, a device, a zip whose table lies about a member's size, damage and garbage.
+// back through it, names in UTF-8, times, rights, folders and a member longer than one piece, a
+// zip's packed sizes; tar through bzip2 and zstd, written by libarchive itself; zips locked by a
+// password the traditional way and with AES; and hostile archives — names climbing out or starting
+// at the root, links, a device, a zip whose table lies about a member's size, damage and garbage.
 
 namespace {
 
@@ -230,6 +231,12 @@ TRIAL("libarchive: zip, 7z, tar, tar.gz and tar.xz written and read back") {
         SAME(text_of(loop, archive, "deep/one/two.txt"), std::string{"Japp"});
         SAME(text_of(loop, archive, "empty.txt"), std::string{});
         SAME(member_of(archive, "big.bin").size, std::uint64_t{200000});
+
+        // Only a zip tells a member's packed size, from its central directory; for the rest
+        // libarchive does not.
+        if (format == Format::zip) OUGHT(member_of(archive, "big.bin").packed > 0 && member_of(archive, "big.bin").packed < 20000);
+        else SAME(member_of(archive, "big.bin").packed, std::uint64_t{0});
+
         OUGHT(tal::wait(loop, archive.read(archive.found(Path{"big.bin"}).value())) == big);
 
         const Member& poirot = member_of(archive, "Zażółć/gęślą jaźń.txt");

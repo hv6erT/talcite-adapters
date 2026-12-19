@@ -273,6 +273,108 @@ struct Read final : archive::Listed {
     return told == ARCHIVE_OK;
 }
 
+// A member as a zip's central directory tells of it: where its local header lies, and its sizes
+// packed and whole.
+struct Central {
+    std::uint64_t at = 0;
+    std::uint64_t packed = 0;
+    std::uint64_t size = 0;
+};
+
+// The most of a central directory read for the packed sizes; a larger one goes without them.
+constexpr std::uint64_t central_most = 64 * 1024 * 1024;
+
+// The little-endian number of `width` bytes at `at` in `bytes`, refused as malformed beyond them.
+[[nodiscard]] std::uint64_t le(const Bytes& bytes, std::uint64_t at, std::size_t width) {
+    if (at > bytes.size() || bytes.size() - at < width) throw Trouble{Kind::malformed, "The zip's directory is cut short."};
+
+    std::uint64_t made = 0;
+
+    for (std::size_t one = width; one-- > 0;) made = made << 8 | std::to_integer<std::uint64_t>(bytes[static_cast<std::size_t>(at) + one]);
+
+    return made;
+}
+
+// The members of the zip `file` of `size` bytes as its central directory tells of them, read on
+// `loop`, in the order of their local headers, which is the order libarchive gives them in. The
+// end record is sought in the last 64 KiB and its 22 bytes; ZIP64 is followed. Throws `Trouble`
+// for anything amiss: the packed sizes are only shown, and go unknown then.
+[[nodiscard]] std::vector<Central> central_of(Loop& loop, const fs::File& file, std::uint64_t size) {
+    const std::uint64_t tail_at = size - std::min<std::uint64_t>(size, 65535 + 22);
+    const Bytes tail = tal::wait(loop, file.read(tail_at, static_cast<std::size_t>(size - tail_at)));
+    std::optional<std::uint64_t> end;
+
+    for (std::uint64_t at = tail.size() >= 22 ? tail.size() - 21 : 0; at-- > 0;) {
+        if (le(tail, at, 4) == 0x06054b50 && at + 22 + le(tail, at + 20, 2) == tail.size()) {
+            end = at;
+
+            break;
+        }
+    }
+
+    if (!end) throw Trouble{Kind::malformed, "The zip has no end record."};
+
+    std::uint64_t count = le(tail, *end + 10, 2);
+    std::uint64_t length = le(tail, *end + 12, 4);
+    std::uint64_t from = le(tail, *end + 16, 4);
+
+    if ((count == 0xFFFF || length == 0xFFFFFFFF || from == 0xFFFFFFFF) && *end >= 20 && le(tail, *end - 20, 4) == 0x07064b50) {
+        const Bytes wide = tal::wait(loop, file.read(le(tail, *end - 12, 8), 56));
+
+        if (le(wide, 0, 4) != 0x06064b50) throw Trouble{Kind::malformed, "The zip's ZIP64 end record is not where it is said to be."};
+
+        count = le(wide, 32, 8);
+        length = le(wide, 40, 8);
+        from = le(wide, 48, 8);
+    }
+
+    if (length > central_most || count > members_most || from > size || size - from < length) throw Trouble{Kind::malformed, "The zip's directory does not fit."};
+
+    const Bytes table = tal::wait(loop, file.read(from, static_cast<std::size_t>(length)));
+    std::vector<Central> made;
+    std::uint64_t at = 0;
+
+    for (std::uint64_t one = 0; one < count; ++one) {
+        if (le(table, at, 4) != 0x02014b50) throw Trouble{Kind::malformed, "The zip's directory is damaged."};
+
+        Central entry{le(table, at + 42, 4), le(table, at + 20, 4), le(table, at + 24, 4)};
+        const std::uint64_t named = le(table, at + 28, 2);
+        const std::uint64_t extra = le(table, at + 30, 2);
+        const std::uint64_t remark = le(table, at + 32, 2);
+
+        // The ZIP64 field holds, in this order, what the fixed fields could not: the size, the
+        // packed size, the place of the local header.
+        for (std::uint64_t field = at + 46 + named; field + 4 <= at + 46 + named + extra;) {
+            const std::uint64_t tag = le(table, field, 2);
+            const std::uint64_t much = le(table, field + 2, 2);
+            std::uint64_t value = field + 4;
+
+            if (tag == 0x0001) {
+                if (entry.size == 0xFFFFFFFF) {
+                    entry.size = le(table, value, 8);
+                    value += 8;
+                }
+
+                if (entry.packed == 0xFFFFFFFF) {
+                    entry.packed = le(table, value, 8);
+                    value += 8;
+                }
+
+                if (entry.at == 0xFFFFFFFF) entry.at = le(table, value, 8);
+            }
+
+            field += 4 + much;
+        }
+
+        made.push_back(entry);
+        at += 46 + named + extra + remark;
+    }
+
+    std::stable_sort(made.begin(), made.end(), [](const Central& one, const Central& two) { return one.at < two.at; });
+
+    return made;
+}
+
 // One archive open in libarchive for reading, on a worker of its own: `file`, the archive at
 // `where` of `format`. Everything named `…_now` runs on the worker.
 class Reading {
@@ -385,7 +487,32 @@ private:
             made->ordinals.push_back(read_ - 1);
         }
 
+        if (format_ == Format::zip) note_packed(on, *made);
+
         return made;
+    }
+
+    // The packed sizes of a zip's members, which libarchive does not tell, from its central
+    // directory: given only when the directory holds as many members as libarchive read, each of
+    // the size libarchive found, else left unknown (0) for all.
+    void note_packed(Loop& on, Read& made) const {
+        std::vector<Central> told;
+
+        try {
+            told = central_of(on, file_, size_);
+        } catch (const Trouble&) {
+            return;
+        }
+
+        if (told.size() != read_) return;
+
+        for (std::size_t at = 0; at < made.members.size(); ++at) {
+            const Central& one = told[static_cast<std::size_t>(made.ordinals[at])];
+
+            if (made.members[at].type == fs::Type::file && one.size != made.members[at].size) return;
+        }
+
+        for (std::size_t at = 0; at < made.members.size(); ++at) made.members[at].packed = told[static_cast<std::size_t>(made.ordinals[at])].packed;
     }
 
     // The header at `ordinal` reached.
