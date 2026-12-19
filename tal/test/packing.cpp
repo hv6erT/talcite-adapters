@@ -403,3 +403,45 @@ TRIAL("libarchive: a tar.xz browsed as a folder through the overlay of archives"
     SAME(listed.size(), std::size_t{1});
     SAME(tal::text::of(tal::wait(loop, files.read(Path{"/home/a.tar.xz/films/kino.txt"})).value()), std::string{"Poirot"});
 }
+
+// tal and libarchive side by side: an archive libarchive wrote (7z, tar.xz) written anew by tal's
+// changes through the adapter (a member removed, a folder renamed, a file added), and the zip, tar
+// and tar.gz tal writes itself read by libarchive.
+TRIAL("libarchive: 7z and tar.xz written anew through tal, tal's own archives read by libarchive") {
+    tal::Loop loop;
+    auto memory = std::make_shared<tal::fs::Memory>();
+    const tal::Port<tal::fs::Files> files{memory};
+    const tal::Port<tal::archive::Archiving> adapter{tal::adapters::libarchive::archiving()};
+    const tal::Port<tal::archive::Archiving> builtin{tal::archive::Archiving::builtin()};
+
+    tal::wait(loop, memory->make(Path{"/home"}));
+    tal::wait(loop, memory->write(Path{"/home/nile.txt"}, tal::bytes("Death on the Nile")));
+
+    for (const auto& [format, name] : std::vector<std::pair<Format, const char*>>{{Format::sevenzip, "a.7z"}, {Format::tar_xz, "a.tar.xz"}}) {
+        const Path at = Path{"/home"} / name;
+
+        pack(loop, memory, at, format, {Given{folder_named("films"), {}, {}}, Given{file_named("films/kino.txt", 6), tal::bytes("Poirot"), {}}, Given{file_named("old.txt", 4), tal::bytes("gone"), {}}});
+
+        const Archive archive = tal::wait(loop, tal::archive::opened(at, files, adapter));
+        const Path next = Path{"/home"} / (std::string{"next-"} + name);
+        const std::vector<Member> left = tal::wait(loop, archive.rewritten({tal::archive::Change{tal::archive::Change::Kind::remove, Path{"old.txt"}, {}, {}},
+                                                                            tal::archive::Change{tal::archive::Change::Kind::rename, Path{"films"}, {}, Path{"kino"}},
+                                                                            tal::archive::Change{tal::archive::Change::Kind::add, Path{"kino/nile.txt"}, Path{"/home/nile.txt"}, {}}},
+                                                                           next, files));
+
+        OUGHT(left.empty());
+
+        const Archive written = tal::wait(loop, tal::archive::opened(next, files, adapter));
+
+        SAME(written.format(), format);
+        OUGHT(!written.found(Path{"old.txt"}).has_value());
+        SAME(text_of(loop, written, "kino/kino.txt"), std::string{"Poirot"});
+        SAME(text_of(loop, written, "kino/nile.txt"), std::string{"Death on the Nile"});
+    }
+
+    for (const auto& [format, name] : std::vector<std::pair<Format, const char*>>{{Format::zip, "/home/t.zip"}, {Format::tar, "/home/t.tar"}, {Format::tar_gzip, "/home/t.tar.gz"}}) {
+        (void)tal::wait(loop, tal::archive::packed(Path{name}, format, {{Path{"/home/nile.txt"}, Path{"Zażółć/nile.txt"}}}, files, builtin));
+
+        SAME(text_of(loop, opened(loop, memory, Path{name}), "Zażółć/nile.txt"), std::string{"Death on the Nile"});
+    }
+}
