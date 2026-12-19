@@ -31,6 +31,7 @@ ports:
 | `ADAPTERS_OPENSSL` | `tal-openssl` | `openssl::cipher()` | X25519 and AES-256-GCM (`crypto::Cipher`) | any, system OpenSSL |
 | | | `openssl::tls()` | TLS 1.2 and 1.3 (`net::Tls`) | |
 | `ADAPTERS_STB` | `tal-stb` | `stb::decoding()` | PNG, JPEG and BMP images (`media::Decoding`), chained before tal-media's own (`media::Chain`), which keep GIF | any |
+| `ADAPTERS_LIBARCHIVE` | `tal-libarchive` | `libarchive::archiving()` | archives (`archive::Archiving`): reads zip, 7z, RAR, tar plain and through gzip, xz, bzip2 or zstd; writes zip, 7z, tar, tar.gz and tar.xz; passwords for reading | any, libarchive 3.4 or newer |
 
 All other functions are in the namespace `talcite::adapters`. Notes:
 
@@ -45,14 +46,21 @@ All other functions are in the namespace `talcite::adapters`. Notes:
 - The miniz adapter unpacks gzip (all members, with the CRC-32 and length checked) and raw DEFLATE
   piece by piece, so a file of gigabytes needs one piece of memory; damage is refused, never
   shortened. Only inflate is built from miniz.
+- The libarchive adapter runs every open archive on a thread of its own, because libarchive pulls
+  its bytes synchronously while tal's files give them through tasks; no pool thread waits on it.
+  Only the reader and filter of the archive's format are enabled, and a filter libarchive would
+  run as an outside program counts as missing. Names, links and sizes are checked by tal, as for
+  its own readers. A password is kept only in memory and wiped with the table it opened.
 - The tags reader handles MP3 (ID3v1, ID3v2.2 to 2.4, APE), FLAC, Ogg Vorbis, Opus, FLAC in Ogg,
   MP4 and QuickTime (m4a, m4b, mp4, mov), WavPack, Monkey's Audio and Musepack. It only reads;
   WAV, AIFF, WMA, Matroska and raw AAC are not supported.
 
 ## Building
 
-Requirements: CMake 3.21 or newer, a C++20 compiler, talcite, and for the OpenSSL adapter the
-OpenSSL development files (found with CMake's `find_package(OpenSSL)`).
+Requirements: CMake 3.21 or newer, a C++20 compiler, talcite, for the OpenSSL adapter the OpenSSL
+development files (found with CMake's `find_package(OpenSSL)`), and for the libarchive adapter
+libarchive's (`find_package(LibArchive)`; on Windows vcpkg's `libarchive` with the static triplet
+`x64-windows-static`).
 
 talcite is expected in a sibling directory (`../talcite`); another location is given with
 `-DTALCITE_DIR=...`. When the including project has already added talcite, its target is reused.
@@ -128,7 +136,8 @@ Bundled, each with its license file next to it:
 - miniz 3.0.2, Copyright (c) 2013-2014 RAD Game Tools and Valve Software, Copyright (c) 2010-2014
   Rich Geldreich and Tenacious Software LLC, MIT (`miniz/third_party`).
 
-Taken from the system: OpenSSL (Apache 2.0) and, on Windows, Schannel and CNG.
+Taken from the system: OpenSSL (Apache 2.0), libarchive (BSD 2-Clause) and, on Windows, Schannel
+and CNG.
 
 ## License
 

@@ -113,6 +113,7 @@ option(ADAPTERS_GIF "Build our own GIF decoder as an image adapter" OFF)
 option(ADAPTERS_STB "Build the image adapter for stb_image" OFF)
 option(ADAPTERS_TAGS "Build our own parser of embedded metadata (ID3, APE, Vorbis, MP4, PDF)" OFF)
 option(ADAPTERS_MINIZ "Build the unpacking adapter (gzip, zlib, DEFLATE) for miniz" OFF)
+option(ADAPTERS_LIBARCHIVE "Build the archive adapter for libarchive (zip, 7z, rar, tar and its filters)" OFF)
 option(ADAPTERS_TESTS "Build the adapter tests" OFF)
 
 # The check programs (`talcite-*-check`) are for whoever works on the adapters themselves. A
@@ -162,6 +163,10 @@ endif()
 
 if(ADAPTERS_MINIZ)
   add_subdirectory(miniz)
+endif()
+
+if(ADAPTERS_LIBARCHIVE)
+  add_subdirectory(tal/libarchive)
 endif()
 
 if(ADAPTERS_FUZZ)

@@ -1,0 +1,398 @@
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "tal/archive.hpp"
+#include "tal/bytes.hpp"
+#include "tal/executor.hpp"
+#include "tal/fs.hpp"
+#include "tal/text.hpp"
+#include "tal/trouble.hpp"
+
+#include "tal/testing.hpp"
+
+#include "libarchive.hpp"
+
+// The adapter of libarchive for tal's port of archives: every format it writes written and read
+// back through it, names in UTF-8, times, rights, folders and a member longer than one piece;
+// tar through bzip2 and zstd, written by libarchive itself; zips locked by a password the
+// traditional way and with AES; and hostile archives — names climbing out or starting at the
+// root, links, a device, a zip whose table lies about a member's size, damage and garbage.
+
+namespace {
+
+using tal::Bytes;
+using tal::Kind;
+using tal::Path;
+using tal::archive::Archive;
+using tal::archive::Format;
+using tal::archive::Member;
+using tal::archive::Pick;
+using tal::archive::Refusal;
+
+constexpr std::string_view bzipped =
+    "425a6839314159265359161a307700003a5f90d2004001f784004048007a24de500400080820007422644d190d19a801"
+    "a335064a7a693400003401f146f8857004511601410f2250c8156bd61e3a080bd08821124855aaec32012844c5cdc566"
+    "c265c4b7d5e410494f7f42bd51a1dcf9a05a8e04f92b14352bf177245385090161a30770";
+
+constexpr std::string_view zstded =
+    "28b52ffd00581d030012840e1680c5e9197eeb8751134865a8a7e4171b23b836a1533b4657a28a7e4c655bee1df431f7"
+    "f194f010683a98ff2b22fa2f0119ac43610a11b205020e0098811f400d00102020840a202048c028a4c39a1cfc06c900"
+    "0107c44cb382165c874ca00e";
+
+constexpr std::string_view hostile =
+    "1f8b0800000000000203ed974d0ec2201085390a2728c3ff79d0d6d8689aa6d0a8b797ba30914d3511d286f936b36031"
+    "9097f766681a368f4db807920f00304ad1a546d2ba2028575a286b41c503e060b825144801661fdc14aff287477e3c6e"
+    "27cc23412a8675e1c8dcc1e78c8075ffcbc4ff5c1a40ff97204a8f26a8986b3f5c72f758f73f24fe175c4b42c52b9c46"
+    "e7fdad45ffe7e1d40f5de6f5ef0bfd55baff599098ffa5f4c714ac97b39bdadc3d7ecfff18fff1ffc74b8453e5fe0fe1"
+    "4136a73f586b34a17277f9cfe9bbee65ff733e6c71fe0b8df3bf94fe3805110441eae309cf14dd71001a0000";
+
+constexpr std::string_view locked_traditional =
+    "504b0304140009000800aab16e5700000000000000001d0000000a0018007365637265742e747874555405000100f153"
+    "6575780b000104000000000400000000a4f181fc10e193d26463cdb55f7c7102d392aeecb57221cb5c64dd15441cf369"
+    "5401ce6df518b61b5f95c8504b07089d59b2882b0000001d000000504b01021403140009000800aab16e579d59b2882b"
+    "0000001d0000000a0018000000000000000000a481000000007365637265742e747874555405000100f1536575780b00"
+    "0104000000000400000000504b05060000000001000100500000007b0000000000";
+
+constexpr std::string_view locked_aes =
+    "504b0304140009006300aab16e5700000000000000001d0000000a0023007365637265742e747874555405000100f153"
+    "6575780b0001040000000004000000000199070001004145030800b3f9a1448624064cac48f309fcf6a257520bbc75b3"
+    "80d82a47ab493a4d0da6d0a20eca4213f387f29bed35c6722eb6151d0489f973d3ca9768f10e504b07089d59b2883b00"
+    "00001d000000504b01021403140009006300aab16e579d59b2883b0000001d0000000a0023000000000000000000a481"
+    "000000007365637265742e747874555405000100f1536575780b00010400000000040000000001990700010041450308"
+    "00504b050600000000010001005b000000960000000000";
+
+constexpr std::string_view lying =
+    "504b0304140000000800346b935dd79f8a05730000000a00000008000000626f6d622e747874edc13101000000c2a06c"
+    "eb5fca1a1e40010000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    "00000000000000af06504b01021403140000000800346b935dd79f8a05730000000a0000000800000000000000000000"
+    "00800100000000626f6d622e747874504b0506000000000100010036000000990000000000";
+
+// Bytes from a string of lower-case hexadecimal digits.
+Bytes lump(std::string_view hex) {
+    Bytes made;
+
+    made.reserve(hex.size() / 2);
+
+    const auto value = [](char one) { return one >= '0' && one <= '9' ? one - '0' : one - 'a' + 10; };
+
+    for (std::size_t at = 0; at + 1 < hex.size(); at += 2) made.push_back(static_cast<std::byte>(value(hex[at]) * 16 + value(hex[at + 1])));
+
+    return made;
+}
+
+// The kind of the trouble `work` ends in, or nothing when it ends well.
+template <typename T>
+std::optional<Kind> trouble_of(tal::Loop& loop, tal::Task<T> work) {
+    try {
+        (void)tal::wait(loop, std::move(work));
+    } catch (const tal::Trouble& trouble) {
+        return trouble.kind();
+    }
+
+    return std::nullopt;
+}
+
+// One member to pack and its bytes, given in pieces of the sizes `pieces` (the rest at once).
+struct Given {
+    Member member;
+    Bytes bytes;
+    std::vector<std::size_t> pieces;
+};
+
+// What a packer would give: the members in order, each file's bytes in its pieces.
+class Giving final : public tal::archive::Packing {
+public:
+    explicit Giving(std::vector<Given> given) : given_(std::move(given)) {}
+
+    // The next member, or nothing after the last.
+    tal::Task<std::optional<Member>> next() override {
+        if (next_ >= given_.size()) co_return std::nullopt;
+
+        current_ = next_++;
+        at_ = 0;
+        piece_ = 0;
+
+        co_return given_[current_].member;
+    }
+
+    // The next piece of the current member, or nothing at its end.
+    tal::Task<std::optional<Bytes>> more() override {
+        const Given& one = given_[current_];
+
+        if (at_ >= one.bytes.size()) co_return std::nullopt;
+
+        const std::size_t much = piece_ < one.pieces.size() ? one.pieces[piece_++] : one.bytes.size() - at_;
+        const std::size_t to = std::min(one.bytes.size(), at_ + much);
+        Bytes made(one.bytes.begin() + static_cast<std::ptrdiff_t>(at_), one.bytes.begin() + static_cast<std::ptrdiff_t>(to));
+
+        at_ = to;
+
+        co_return made;
+    }
+
+private:
+    std::vector<Given> given_;
+    std::size_t next_ = 0;
+    std::size_t current_ = 0;
+    std::size_t at_ = 0;
+    std::size_t piece_ = 0;
+};
+
+// A file of `size` bytes named `name`, changed at `seconds` after the epoch, with `rights`.
+Member file_named(std::string name, std::uint64_t size, std::int64_t seconds = 1700000000, std::uint16_t rights = 0600) {
+    Member made;
+
+    made.name = Path{name};
+    made.stored = std::move(name);
+    made.size = size;
+    made.modified = std::chrono::system_clock::time_point{std::chrono::seconds{seconds}};
+    made.rights = rights;
+
+    return made;
+}
+
+// A folder named `name`.
+Member folder_named(std::string name) {
+    Member made = file_named(std::move(name), 0, 1700000000, 0750);
+
+    made.type = tal::fs::Type::folder;
+
+    return made;
+}
+
+// `given` packed into `where` on `memory` by the adapter as `format`.
+void pack(tal::Loop& loop, const std::shared_ptr<tal::fs::Memory>& memory, const Path& where, Format format, std::vector<Given> given) {
+    Giving giving{std::move(given)};
+    const tal::fs::File into = tal::wait(loop, memory->open(where, tal::fs::Mode::exclusive));
+
+    tal::wait(loop, tal::adapters::libarchive::archiving()->packed(into, format, giving));
+}
+
+// The archive at `where` on `memory`, read by the adapter, with `password` if given.
+Archive opened(tal::Loop& loop, const std::shared_ptr<tal::fs::Memory>& memory, const Path& where, std::optional<std::string> password = std::nullopt) {
+    return tal::wait(loop, tal::archive::opened(where, tal::Port<tal::fs::Files>{memory}, tal::Port<tal::archive::Archiving>{tal::adapters::libarchive::archiving()}, std::move(password)));
+}
+
+// The member of `archive` named `inner`.
+const Member& member_of(const Archive& archive, const char* inner) { return archive.members().at(archive.found(Path{inner}).value()); }
+
+// The text of the member of `archive` named `inner`.
+std::string text_of(tal::Loop& loop, const Archive& archive, const char* inner) { return tal::text::of(tal::wait(loop, archive.read(archive.found(Path{inner}).value()))); }
+
+}
+
+// Every format the adapter writes, written from what a packer gives and read back through the
+// adapter: a folder, a file under it with a name beyond ASCII, an empty file, a file in a folder no
+// member names, and one of 200 000 bytes in uneven pieces; names, kinds, sizes, bytes, times and
+// rights as given, and the folder extracted. Formats the adapter reads besides are told too.
+TRIAL("libarchive: zip, 7z, tar, tar.gz and tar.xz written and read back") {
+    tal::Loop loop;
+    auto memory = std::make_shared<tal::fs::Memory>();
+    const auto adapter = tal::adapters::libarchive::archiving();
+    Bytes big(200000);
+
+    for (std::size_t at = 0; at < big.size(); ++at) big[at] = static_cast<std::byte>(at * 31 % 251);
+
+    for (const Format format : {Format::zip, Format::tar_bzip2, Format::tar_zstd, Format::rar, Format::tar, Format::tar_gzip, Format::tar_xz, Format::sevenzip}) OUGHT(adapter->reads(format));
+
+    OUGHT(!adapter->writes(Format::rar));
+    OUGHT(!adapter->writes(Format::tar_bzip2));
+    OUGHT(!adapter->writes(Format::tar_zstd));
+
+    tal::wait(loop, memory->make(Path{"/home"}));
+
+    const std::vector<std::pair<Format, const char*>> formats{
+        {Format::zip, "/home/a.zip"}, {Format::sevenzip, "/home/a.7z"}, {Format::tar, "/home/a.tar"}, {Format::tar_gzip, "/home/a.tar.gz"}, {Format::tar_xz, "/home/a.tar.xz"}};
+
+    for (const auto& [format, name] : formats) {
+        OUGHT(adapter->writes(format));
+
+        pack(loop, memory, Path{name}, format,
+             {Given{folder_named("Zażółć"), {}, {}}, Given{file_named("Zażółć/gęślą jaźń.txt", 6), tal::bytes("Poirot"), {2, 1}}, Given{file_named("empty.txt", 0), {}, {}},
+              Given{file_named("deep/one/two.txt", 4, 1600000000, 0644), tal::bytes("Japp"), {}}, Given{file_named("big.bin", big.size()), big, {1, 70000, 65536, 3}}});
+
+        const Archive archive = opened(loop, memory, Path{name});
+
+        SAME(archive.format(), format);
+        OUGHT(member_of(archive, "Zażółć").type == tal::fs::Type::folder);
+        OUGHT(member_of(archive, "deep/one").type == tal::fs::Type::folder);
+        SAME(text_of(loop, archive, "Zażółć/gęślą jaźń.txt"), std::string{"Poirot"});
+        SAME(text_of(loop, archive, "deep/one/two.txt"), std::string{"Japp"});
+        SAME(text_of(loop, archive, "empty.txt"), std::string{});
+        SAME(member_of(archive, "big.bin").size, std::uint64_t{200000});
+        OUGHT(tal::wait(loop, archive.read(archive.found(Path{"big.bin"}).value())) == big);
+
+        const Member& poirot = member_of(archive, "Zażółć/gęślą jaźń.txt");
+
+        SAME(poirot.size, std::uint64_t{6});
+        SAME(poirot.refusal, Refusal::none);
+        OUGHT(poirot.modified == std::chrono::system_clock::time_point{std::chrono::seconds{1700000000}});
+        OUGHT(member_of(archive, "deep/one/two.txt").modified == std::chrono::system_clock::time_point{std::chrono::seconds{1600000000}});
+        SAME(poirot.rights.value_or(0), std::uint16_t{0600});
+
+        const Path out = Path{"/out"} / std::string{Path{name}.name()};
+
+        (void)tal::wait(loop, archive.extracted({Pick{Path{"Zażółć"}, out}}));
+
+        SAME(tal::text::of(tal::wait(loop, memory->read(out / "gęślą jaźń.txt")).value()), std::string{"Poirot"});
+    }
+}
+
+// The packer held to what it said: a member longer or shorter than its size, a link, a member
+// without a name, and a format the adapter does not write, all refused.
+TRIAL("libarchive: packing refuses members that are not what they said, links, formats it does not write") {
+    tal::Loop loop;
+    auto memory = std::make_shared<tal::fs::Memory>();
+    const auto attempt = [&loop, &memory](const char* name, Format format, std::vector<Given> given) -> std::optional<Kind> {
+        Giving giving{std::move(given)};
+        const tal::fs::File into = tal::wait(loop, memory->open(Path{name}, tal::fs::Mode::exclusive));
+
+        return trouble_of(loop, tal::adapters::libarchive::archiving()->packed(into, format, giving));
+    };
+
+    Member link = file_named("link", 0);
+
+    link.type = tal::fs::Type::link;
+
+    tal::wait(loop, memory->make(Path{"/home"}));
+
+    OUGHT(attempt("/home/longer.zip", Format::zip, {Given{file_named("a.txt", 3), tal::bytes("Lemon"), {}}}) == Kind::malformed);
+    OUGHT(attempt("/home/shorter.tar", Format::tar, {Given{file_named("a.txt", 9), tal::bytes("Lemon"), {}}}) == Kind::malformed);
+    OUGHT(attempt("/home/shorter.7z", Format::sevenzip, {Given{file_named("a.txt", 9), tal::bytes("Lemon"), {}}, Given{file_named("b.txt", 0), {}, {}}}) == Kind::malformed);
+    OUGHT(attempt("/home/link.tar.gz", Format::tar_gzip, {Given{link, {}, {}}}) == Kind::unsupported);
+    OUGHT(attempt("/home/nameless.tar.xz", Format::tar_xz, {Given{file_named("", 0), {}, {}}}) == Kind::malformed);
+    OUGHT(attempt("/home/a.rar", Format::rar, {}) == Kind::unsupported);
+    OUGHT(attempt("/home/fine.zip", Format::zip, {Given{file_named("a.txt", 5), tal::bytes("Lemon"), {}}}) == std::nullopt);
+}
+
+// tar through bzip2 and through zstd, as libarchive writes them.
+TRIAL("libarchive: tar.bz2 and tar.zst read") {
+    tal::Loop loop;
+    auto memory = std::make_shared<tal::fs::Memory>();
+
+    tal::wait(loop, memory->make(Path{"/home"}));
+    tal::wait(loop, memory->write(Path{"/home/a.tar.bz2"}, lump(bzipped)));
+    tal::wait(loop, memory->write(Path{"/home/a.tbz"}, lump(bzipped)));
+    tal::wait(loop, memory->write(Path{"/home/a.tar.zst"}, lump(zstded)));
+
+    SAME(text_of(loop, opened(loop, memory, Path{"/home/a.tar.bz2"}), "bz/poirot.txt"), std::string{"Hercule Poirot"});
+    SAME(text_of(loop, opened(loop, memory, Path{"/home/a.tbz"}), "bz/poirot.txt"), std::string{"Hercule Poirot"});
+    SAME(text_of(loop, opened(loop, memory, Path{"/home/a.tar.zst"}), "zst/marple.txt"), std::string{"Jane Marple"});
+}
+
+// Zips locked by a password, the traditional way and with AES: without a password the member is
+// listed and refused as encrypted; with the right one it reads; with a wrong one the reading is
+// denied, not taken for damage.
+TRIAL("libarchive: zips locked by a password, traditional and AES") {
+    tal::Loop loop;
+    auto memory = std::make_shared<tal::fs::Memory>();
+
+    tal::wait(loop, memory->make(Path{"/home"}));
+    tal::wait(loop, memory->write(Path{"/home/traditional.zip"}, lump(locked_traditional)));
+    tal::wait(loop, memory->write(Path{"/home/aes.zip"}, lump(locked_aes)));
+
+    for (const char* name : {"/home/traditional.zip", "/home/aes.zip"}) {
+        const Archive closed = opened(loop, memory, Path{name});
+
+        SAME(member_of(closed, "secret.txt").refusal, Refusal::encrypted);
+        SAME(member_of(closed, "secret.txt").size, std::uint64_t{29});
+
+        const Archive open = opened(loop, memory, Path{name}, std::string{"Hastings"});
+
+        SAME(member_of(open, "secret.txt").refusal, Refusal::none);
+        SAME(text_of(loop, open, "secret.txt"), std::string{"The murderer is the narrator."});
+
+        const Archive wrong = opened(loop, memory, Path{name}, std::string{"Japp"});
+
+        OUGHT(trouble_of(loop, wrong.read(wrong.found(Path{"secret.txt"}).value())) == Kind::denied);
+    }
+}
+
+// Hostile archives: a tar.gz with names climbing out of it and starting at the root (refused as
+// unsafe, laid out inside for showing), a symbolic and a hard link (refused), and a device (left
+// out), between two plain files, which alone are extracted; a zip whose table says a member is
+// ten bytes while its data inflate to a hundred thousand (the extraction fails, and nothing of it
+// stays); an archive cut short; and garbage under an archive's name.
+TRIAL("libarchive: hostile archives refused member by member or as a whole") {
+    tal::Loop loop;
+    auto memory = std::make_shared<tal::fs::Memory>();
+
+    tal::wait(loop, memory->make(Path{"/home"}));
+    tal::wait(loop, memory->write(Path{"/home/hostile.tar.gz"}, lump(hostile)));
+
+    const Archive archive = opened(loop, memory, Path{"/home/hostile.tar.gz"});
+    std::vector<std::string> names;
+
+    for (const Member& one : archive.members()) names.emplace_back(one.name.stored());
+
+    std::sort(names.begin(), names.end());
+
+    SAME(names, (std::vector<std::string>{"etc/abs.txt", "fine.txt", "hard", "last.txt", "link", "up.txt"}));
+    SAME(member_of(archive, "up.txt").refusal, Refusal::unsafe);
+    SAME(member_of(archive, "etc/abs.txt").refusal, Refusal::unsafe);
+    SAME(member_of(archive, "link").refusal, Refusal::link);
+    SAME(member_of(archive, "hard").refusal, Refusal::link);
+
+    const std::vector<Member> refused = tal::wait(loop, archive.extracted({Pick{Path{}, Path{"/out"}}}));
+    std::vector<std::string> listed;
+
+    for (const tal::fs::Entry& one : tal::wait(loop, memory->walk(Path{"/out"}))) listed.emplace_back(one.where.name());
+
+    std::sort(listed.begin(), listed.end());
+
+    SAME(refused.size(), std::size_t{4});
+    SAME(listed, (std::vector<std::string>{"fine.txt", "last.txt"}));
+    SAME(tal::text::of(tal::wait(loop, memory->read(Path{"/out/last.txt"})).value()), std::string{"last"});
+
+    tal::wait(loop, memory->write(Path{"/home/lying.zip"}, lump(lying)));
+
+    const Archive lying_archive = opened(loop, memory, Path{"/home/lying.zip"});
+
+    SAME(member_of(lying_archive, "bomb.txt").size, std::uint64_t{10});
+    OUGHT(trouble_of(loop, lying_archive.extracted({Pick{Path{"bomb.txt"}, Path{"/home/bomb.txt"}}})) == Kind::malformed);
+    OUGHT(!tal::wait(loop, memory->look(Path{"/home/bomb.txt"})).has_value());
+
+    Bytes cut = lump(zstded);
+
+    cut.resize(cut.size() / 2);
+    tal::wait(loop, memory->write(Path{"/home/cut.tar.zst"}, cut));
+    tal::wait(loop, memory->write(Path{"/home/garbage.7z"}, tal::bytes("This is no archive at all, only words.")));
+
+    const auto read_all = [&loop, &memory](const char* name) -> tal::Task<void> {
+        const Archive one = opened(loop, memory, Path{name});
+
+        for (std::size_t at = 0; at < one.members().size(); ++at) {
+            if (one.members()[at].type == tal::fs::Type::file) (void)co_await one.read(at);
+        }
+    };
+
+    OUGHT(trouble_of(loop, read_all("/home/cut.tar.zst")) == Kind::malformed);
+    OUGHT(trouble_of(loop, read_all("/home/garbage.7z")) == Kind::malformed);
+}
+
+// Archives as folders through the adapter: a tar.xz packed by it browsed and read by tal's overlay
+// with the adapter chained before tal's own readers.
+TRIAL("libarchive: a tar.xz browsed as a folder through the overlay of archives") {
+    tal::Loop loop;
+    auto memory = std::make_shared<tal::fs::Memory>();
+    auto chain = std::make_shared<tal::archive::Chain>(std::vector<std::shared_ptr<tal::archive::Archiving>>{tal::adapters::libarchive::archiving(), tal::archive::Archiving::builtin()});
+    tal::fs::Archives files{tal::Port<tal::fs::Files>{memory}, tal::Port<tal::archive::Archiving>{chain}};
+
+    tal::wait(loop, memory->make(Path{"/home"}));
+    pack(loop, memory, Path{"/home/a.tar.xz"}, Format::tar_xz, {Given{file_named("films/kino.txt", 6), tal::bytes("Poirot"), {}}});
+
+    const std::vector<tal::fs::Entry> listed = tal::wait(loop, files.list(Path{"/home/a.tar.xz/films"}));
+
+    SAME(listed.size(), std::size_t{1});
+    SAME(tal::text::of(tal::wait(loop, files.read(Path{"/home/a.tar.xz/films/kino.txt"})).value()), std::string{"Poirot"});
+}

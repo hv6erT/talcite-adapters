@@ -2,6 +2,7 @@
 # suite pretends to be. Only what is enabled is collected: the GIF tests come in with ADAPTERS_GIF,
 # and so on for every other adapter that has tests.
 # The check that names quoted in comments exist, and that headers carry no comments, runs always.
+# One of the pretended programs draws a window of tal, hence tal-ui among the libraries.
 set(ADAPTERS_TEST_SOURCES "${TALCITE_DIR}/test/main.cpp" "${TALCITE_DIR}/tal/test/pretending.cpp" naming.cpp)
 
 if(ADAPTERS_GIF)
@@ -61,13 +62,19 @@ if(ADAPTERS_STB)
   list(APPEND ADAPTERS_TEST_SOURCES ../tal/test/decoding.cpp)
 endif()
 
+# Archives: the adapter of libarchive for tal, every format it writes written and read back, and
+# hostile archives.
+if(ADAPTERS_LIBARCHIVE)
+  list(APPEND ADAPTERS_TEST_SOURCES ../tal/test/packing.cpp)
+endif()
+
 add_executable(talcite-adapters-test ${ADAPTERS_TEST_SOURCES})
 
 # The private CPace header from talcite, so that the vectors can check the intermediate steps on a
 # real X25519.
 target_include_directories(talcite-adapters-test PRIVATE "${TALCITE_DIR}/test" "${TALCITE_DIR}/talcite/src")
 
-target_link_libraries(talcite-adapters-test PRIVATE talcite tal-testing)
+target_link_libraries(talcite-adapters-test PRIVATE talcite tal-testing tal-ui)
 
 target_compile_definitions(talcite-adapters-test PRIVATE ADAPTERS_TALCITE_DIR="${TALCITE_DIR}")
 
@@ -81,6 +88,10 @@ endif()
 
 if(ADAPTERS_STB)
   target_link_libraries(talcite-adapters-test PRIVATE tal-stb)
+endif()
+
+if(ADAPTERS_LIBARCHIVE)
+  target_link_libraries(talcite-adapters-test PRIVATE tal-libarchive)
 endif()
 
 if(ADAPTERS_TAGS)
