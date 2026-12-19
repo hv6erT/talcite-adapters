@@ -22,11 +22,13 @@
 #include "libarchive.hpp"
 
 
+
 // The adapter of libarchive for tal's port of archives: every format it writes written and read
 // back through it, names in UTF-8, times, rights, folders and a member longer than one piece, a
 // zip's packed sizes; tar through bzip2 and zstd, written by libarchive itself; zips locked by a
-// password the traditional way and with AES; and hostile archives — names climbing out or starting
-// at the root, links, a device, a zip whose table lies about a member's size, damage and garbage.
+// password the traditional way and with AES, read alone and unlocked through tal's overlay; and
+// hostile archives — names climbing out or starting at the root, links, a device, a zip whose table
+// lies about a member's size, damage and garbage.
 
 namespace {
 
@@ -322,6 +324,40 @@ TRIAL("libarchive: zips locked by a password, traditional and AES") {
         const Archive wrong = opened(loop, memory, Path{name}, std::string{"Japp"});
 
         OUGHT(trouble_of(loop, wrong.read(wrong.found(Path{"secret.txt"}).value())) == Kind::denied);
+    }
+}
+
+// The same zips unlocked through the overlay of archives as folders: libarchive decrypts zip
+// alone; a wrong password is denied at once, the right one gives a key, under which the member
+// reads, and once the key goes the member is refused again.
+TRIAL("libarchive: zips unlocked through the overlay while a key lives") {
+    tal::Loop loop;
+    auto memory = std::make_shared<tal::fs::Memory>();
+    const std::shared_ptr<tal::archive::Archiving> archiving = tal::adapters::libarchive::archiving();
+    tal::fs::Archives files{tal::Port<tal::fs::Files>{memory}, tal::Port<tal::archive::Archiving>{archiving}};
+
+    OUGHT(archiving->decrypts(tal::archive::Format::zip));
+    OUGHT(!archiving->decrypts(tal::archive::Format::sevenzip) && !archiving->decrypts(tal::archive::Format::rar));
+
+    tal::wait(loop, memory->make(Path{"/home"}));
+    tal::wait(loop, memory->write(Path{"/home/traditional.zip"}, lump(locked_traditional)));
+    tal::wait(loop, memory->write(Path{"/home/aes.zip"}, lump(locked_aes)));
+
+    for (const char* name : {"/home/traditional.zip", "/home/aes.zip"}) {
+        const auto refusal = [&loop, &files, name] { return member_of(*tal::wait(loop, files.archive_of(Path{name})), "secret.txt").refusal; };
+
+        SAME(refusal(), Refusal::encrypted);
+        OUGHT(trouble_of(loop, files.unlock(Path{name}, "Japp")) == Kind::denied);
+        OUGHT(!files.key_of(Path{name}).held());
+
+        std::optional<tal::fs::Archives::Key> key = tal::wait(loop, files.unlock(Path{name}, "Hastings"));
+
+        SAME(refusal(), Refusal::none);
+        SAME(tal::text::of(tal::wait(loop, files.read(Path{std::string{name} + "/secret.txt"})).value()), std::string{"The murderer is the narrator."});
+
+        key.reset();
+
+        SAME(refusal(), Refusal::encrypted);
     }
 }
 

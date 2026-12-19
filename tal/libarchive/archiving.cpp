@@ -195,8 +195,9 @@ struct Read final : archive::Listed {
 }
 
 // The member a header `entry` tells of, or nothing for a kind tal holds not (a device, a pipe, a
-// socket). An encrypted member is refused while no `password` is known; links are refused by tal.
-[[nodiscard]] std::optional<Member> member_of(archive_entry* entry, bool password) {
+// socket). An encrypted member is refused while it cannot be `decrypted` (no password known, or a
+// format libarchive does not decrypt); links are refused by tal.
+[[nodiscard]] std::optional<Member> member_of(archive_entry* entry, bool decrypted) {
     const char* named = archive_entry_pathname_utf8(entry);
 
     if (named == nullptr) named = archive_entry_pathname(entry);
@@ -221,7 +222,7 @@ struct Read final : archive::Listed {
 
     if (const auto rights = archive_entry_perm(entry) & 0777; rights != 0) made.rights = static_cast<std::uint16_t>(rights);
 
-    if (archive_entry_is_encrypted(entry) != 0 && !password) made.refusal = Refusal::encrypted;
+    if (archive_entry_is_encrypted(entry) != 0 && !decrypted) made.refusal = Refusal::encrypted;
 
     return made;
 }
@@ -460,6 +461,8 @@ private:
         archive_read_set_skip_callback(archive_, &Reading::skip);
 
         if (archive_read_open1(archive_) != ARCHIVE_OK) fail_now();
+
+        opened_ = true;
     }
 
     // The table, the archive opened.
@@ -477,7 +480,7 @@ private:
 
             if (entry == nullptr) break;
 
-            std::optional<Member> one = member_of(entry, password_.has_value());
+            std::optional<Member> one = member_of(entry, password_.has_value() && format_ == Format::zip);
 
             if (!one) continue;
 
@@ -550,12 +553,17 @@ private:
         return made;
     }
 
-    // What made libarchive fail, thrown: what a callback caught, a password missing or wrong, or
-    // damage in libarchive's words.
+    // What made libarchive fail, thrown: what a callback caught, a password missing or wrong, an
+    // encryption libarchive does not read (all but zip's, denied as a lock it has no key to; told
+    // by the format, not by the words of the error, and asked only once the archive opened, since
+    // libarchive's format is not to be asked after its opening failed), or damage in libarchive's
+    // words.
     [[noreturn]] void fail_now() {
         if (failed_) std::rethrow_exception(std::exchange(failed_, nullptr));
 
         if (asked_) throw Trouble{Kind::denied, password_ ? "The password does not fit the archive." : "The archive is locked with a password.", where_.text()};
+
+        if (opened_ && format_ != Format::zip && archive_read_has_encrypted_entries(archive_) > 0) throw Trouble{Kind::denied, "The archive is locked with a password, and libarchive does not read encrypted archives of this format.", where_.text()};
 
         const char* said = archive_error_string(archive_);
 
@@ -635,6 +643,7 @@ private:
     Bytes buffer_;
     std::exception_ptr failed_;
     bool asked_ = false;
+    bool opened_ = false;
     Worker worker_;
 };
 
@@ -887,6 +896,9 @@ public:
 
     // Whether libarchive writes `format` here.
     [[nodiscard]] bool writes(Format format) const override { return std::find(writes_.begin(), writes_.end(), format) != writes_.end(); }
+
+    // Whether libarchive reads `format` locked by a password: zip alone, the old way and AES.
+    [[nodiscard]] bool decrypts(Format format) const override { return format == Format::zip && reads(format); }
 
     // The table of `file`, the archive at `where` of `format`, opened with `password` if given.
     Task<std::shared_ptr<const archive::Listed>> listed(fs::File file, Path where, Format format, std::optional<std::string> password) override {
