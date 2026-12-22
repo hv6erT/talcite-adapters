@@ -1,12 +1,16 @@
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -192,6 +196,140 @@ const Member& member_of(const Archive& archive, const char* inner) { return arch
 // The text of the member of `archive` named `inner`.
 std::string text_of(tal::Loop& loop, const Archive& archive, const char* inner) { return tal::text::of(tal::wait(loop, archive.read(archive.found(Path{inner}).value()))); }
 
+
+// `size` bytes that do not compress, the same each time.
+Bytes noise(std::size_t size) {
+    Bytes made(size);
+    std::uint32_t state = 2463534242U;
+
+    for (std::byte& one : made) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        one = static_cast<std::byte>(state);
+    }
+
+    return made;
+}
+
+// The gate of a file that stopped answering, opened by a thread of its own after two seconds, or at
+// once when the trial asks: a trial whose loop would wait for the gate fails then, rather than hang.
+class Gate {
+public:
+    Gate() : thread_([this] { keep(); }) {}
+
+    // Opened, and its thread ended.
+    ~Gate() {
+        open_now();
+        thread_.join();
+    }
+
+    Gate(const Gate&) = delete;
+    Gate& operator=(const Gate&) = delete;
+
+    // The gate asked to open at once.
+    void open_now() {
+        {
+            const std::lock_guard<std::mutex> kept{guard_};
+
+            asked_ = true;
+        }
+
+        stirred_.notify_one();
+    }
+
+    // Whether the gate is open.
+    [[nodiscard]] bool open() const { return open_.load(); }
+
+    // Passed through, once the gate is open.
+    tal::Task<void> passed() const {
+        if (!open_.load()) co_await opened_.task();
+    }
+
+private:
+    // The thread: the gate kept shut until asked, or two seconds, then opened.
+    void keep() {
+        {
+            std::unique_lock<std::mutex> kept{guard_};
+
+            stirred_.wait_for(kept, std::chrono::seconds{2}, [this] { return asked_; });
+        }
+
+        open_.store(true);
+        opened_.settle();
+    }
+
+    std::mutex guard_;
+    std::condition_variable stirred_;
+    bool asked_ = false;
+    std::atomic<bool> open_{false};
+    tal::Pending<void> opened_;
+    std::thread thread_;
+};
+
+// A file of `bytes` that stopped answering: each read and write waits for `gate`. It counts the
+// reads and writes begun (`begun`) and tells when it is let go (`gone`).
+class Stalled final : public tal::fs::Opened {
+public:
+    Stalled(Bytes bytes, std::shared_ptr<Gate> gate, std::shared_ptr<std::atomic<int>> begun, std::shared_ptr<std::atomic<bool>> gone)
+        : bytes_(std::move(bytes)), gate_(std::move(gate)), begun_(std::move(begun)), gone_(std::move(gone)) {}
+
+    // Told as let go.
+    ~Stalled() override { gone_->store(true); }
+
+    // `most` bytes from `at`, once the gate is open.
+    tal::Task<Bytes> read(std::uint64_t at, std::size_t most) override {
+        begun_->fetch_add(1);
+        co_await gate_->passed();
+
+        const std::size_t from = static_cast<std::size_t>(std::min<std::uint64_t>(at, bytes_.size()));
+        const std::size_t to = std::min(bytes_.size(), from + most);
+
+        co_return Bytes(bytes_.begin() + static_cast<std::ptrdiff_t>(from), bytes_.begin() + static_cast<std::ptrdiff_t>(to));
+    }
+
+    // Nothing kept of `what`, once the gate is open.
+    tal::Task<void> write(std::uint64_t at, Bytes what) override {
+        (void)at;
+        (void)what;
+        begun_->fetch_add(1);
+        co_await gate_->passed();
+    }
+
+    // The size of the bytes.
+    tal::Task<std::uint64_t> size() override { co_return bytes_.size(); }
+
+    // Nothing to flush.
+    tal::Task<void> flush() override { co_return; }
+
+private:
+    Bytes bytes_;
+    std::shared_ptr<Gate> gate_;
+    std::shared_ptr<std::atomic<int>> begun_;
+    std::shared_ptr<std::atomic<bool>> gone_;
+};
+
+// Whether `work` was given up after 50 ms, the loop going on.
+template <typename T>
+bool given_up(tal::Loop& loop, tal::Task<T> work) {
+    try {
+        (void)tal::wait(loop, tal::within(std::chrono::milliseconds{50}, std::move(work)));
+    } catch (const tal::Overdue&) {
+        return true;
+    }
+
+    return false;
+}
+
+// Ten milliseconds passed.
+tal::Task<void> paused() { co_await tal::after(std::chrono::milliseconds{10}); }
+
+// Whether `flag` is set within five seconds, the loop going on meanwhile.
+bool set_soon(tal::Loop& loop, const std::atomic<bool>& flag) {
+    for (int tried = 0; tried < 500 && !flag.load(); ++tried) tal::wait(loop, paused());
+
+    return flag.load();
+}
 }
 
 // Every format the adapter writes, written from what a packer gives and read back through the
@@ -480,4 +618,49 @@ TRIAL("libarchive: 7z and tar.xz written anew through tal, tal's own archives re
 
         SAME(text_of(loop, opened(loop, memory, Path{name}), "Zażółć/nile.txt"), std::string{"Death on the Nile"});
     }
+}
+
+// A listing given up (an archive left before it was listed) while its file stopped answering: the
+// loop goes on at once, not once the file answers; the listing reads nothing more after that, and
+// the file is let go.
+TRIAL("libarchive: a listing given up holds up no loop") {
+    tal::Loop loop;
+    auto memory = std::make_shared<tal::fs::Memory>();
+    const std::size_t size = 1024 * 1024;
+
+    tal::wait(loop, memory->make(Path{"/home"}));
+    pack(loop, memory, Path{"/home/noise.tar.gz"}, Format::tar_gzip, {Given{file_named("noise.bin", size), noise(size), {}}});
+
+    const auto gate = std::make_shared<Gate>();
+    const auto begun = std::make_shared<std::atomic<int>>(0);
+    const auto gone = std::make_shared<std::atomic<bool>>(false);
+    tal::fs::File file{std::make_shared<Stalled>(tal::wait(loop, memory->read(Path{"/home/noise.tar.gz"})).value(), gate, begun, gone)};
+
+    OUGHT(given_up(loop, tal::adapters::libarchive::archiving()->listed(std::move(file), Path{"/home/noise.tar.gz"}, Format::tar_gzip, std::nullopt)));
+    OUGHT(!gate->open());
+
+    gate->open_now();
+
+    OUGHT(set_soon(loop, *gone));
+    SAME(begun->load(), 1);
+}
+
+// A packing given up while the file it writes into stopped answering: the loop goes on at once,
+// libarchive writes nothing more (not even the end it writes when freed), and the file is let go.
+TRIAL("libarchive: a packing given up holds up no loop") {
+    tal::Loop loop;
+    const std::size_t size = 1024 * 1024;
+    const auto gate = std::make_shared<Gate>();
+    const auto begun = std::make_shared<std::atomic<int>>(0);
+    const auto gone = std::make_shared<std::atomic<bool>>(false);
+    tal::fs::File into{std::make_shared<Stalled>(Bytes{}, gate, begun, gone)};
+    Giving giving{{Given{file_named("noise.bin", size), noise(size), {}}}};
+
+    OUGHT(given_up(loop, tal::adapters::libarchive::archiving()->packed(std::move(into), Format::tar_gzip, giving)));
+    OUGHT(!gate->open());
+
+    gate->open_now();
+
+    OUGHT(set_soon(loop, *gone));
+    SAME(begun->load(), 1);
 }

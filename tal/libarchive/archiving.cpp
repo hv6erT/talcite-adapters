@@ -4,6 +4,7 @@
 #include <archive_entry.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
@@ -13,6 +14,7 @@
 #include <exception>
 #include <functional>
 #include <locale.h>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -35,11 +37,13 @@
 // of its own (`Worker`) with a private loop, on which a callback waits for its read or write
 // (`tal::wait`); the archive's owner sends its requests to that thread and awaits each answer. A
 // pool thread never blocks on libarchive, and a slow disk or a share holds up only its own archive.
+// Nor does a loop letting an archive go: what its thread was doing for it is given up within a
+// piece, and the thread is joined on the pool.
 //
-// Only the readers and filters of the format asked for are enabled, so a file named .zip is read
-// as a zip and nothing else: every other reader would be attack surface for a foreign file. A
-// filter that libarchive would run as an outside program (gzip, xz, bzip2 or zstd, when built
-// without the library) counts as missing: nothing here starts programs.
+// Only the readers and filters of the format asked for are enabled, so a file named .zip is read as
+// a zip and nothing else: every other reader would be attack surface for a foreign file. A filter
+// that libarchive would run as an outside program (gzip, xz, bzip2 or zstd, when built without the
+// library) counts as missing: nothing here starts programs.
 namespace tal::adapters::libarchive {
 
 namespace {
@@ -55,23 +59,25 @@ constexpr std::size_t piece = 64 * 1024;
 constexpr std::size_t members_most = 1000000;
 
 // A thread with a private loop, on which work sent to it runs one piece after another; each piece
-// is given the loop, to wait on tasks with.
+// is given the loop, to wait on tasks with. The thread shares the queue it serves, so the worker
+// let go never waits for it: the thread ends after the work sent before, and is joined on the pool
+// for blocking calls, never on the thread (a loop's) that lets the worker go.
 class Worker {
 public:
     using Work = std::function<void(Loop&)>;
 
-    Worker() : thread_([this] { work(); }) {}
+    Worker() : queue_(std::make_shared<Queue>()), thread_([queue = queue_] { work(*queue); }) {}
 
-    // Ends after the work sent before.
+    // Ends after the work sent before, joined on the pool for blocking calls.
     ~Worker() {
         {
-            const std::lock_guard<std::mutex> kept{guard_};
+            const std::lock_guard<std::mutex> kept{queue_->guard};
 
-            stopping_ = true;
+            queue_->stopping = true;
         }
 
-        stirred_.notify_one();
-        thread_.join();
+        queue_->stirred.notify_one();
+        io().post([thread = std::move(thread_)]() mutable { thread.join(); });
     }
 
     Worker(const Worker&) = delete;
@@ -105,20 +111,28 @@ public:
     // `what` sent to the thread, not awaited.
     void send(Work what) {
         {
-            const std::lock_guard<std::mutex> kept{guard_};
+            const std::lock_guard<std::mutex> kept{queue_->guard};
 
-            ready_.push_back(std::move(what));
+            queue_->ready.push_back(std::move(what));
         }
 
-        stirred_.notify_one();
+        queue_->stirred.notify_one();
     }
 
 private:
+    // The work sent to the thread, and whether the worker was let go.
+    struct Queue {
+        std::mutex guard;
+        std::condition_variable stirred;
+        std::deque<Work> ready;
+        bool stopping = false;
+    };
+
     // The thread: its loop, and the work sent to it until the end. Outside Windows the thread
     // reads and writes characters as UTF-8 whatever the program's locale (often "C", which knows
     // ASCII alone): libarchive converts names through the locale (to UTF-16 in a 7z, from the
     // UTF-8 of a pax header), and a name beyond ASCII would be lost. The program's locale stays.
-    void work() {
+    static void work(Queue& queue) {
 #if !defined(_WIN32)
         locale_t utf8 = nullptr;
 
@@ -129,7 +143,7 @@ private:
         if (utf8 != nullptr) uselocale(utf8);
 #endif
 
-        serve();
+        serve(queue);
 
 #if !defined(_WIN32)
         if (utf8 != nullptr) {
@@ -139,32 +153,30 @@ private:
 #endif
     }
 
-    // The work sent to the thread, one piece after another, on the thread's loop, until the end.
-    void serve() {
+    // The work sent to the thread, one piece after another, on the thread's loop, until the end;
+    // each piece is let go on the thread too.
+    static void serve(Queue& queue) {
         Loop own;
 
         for (;;) {
             Work next;
 
             {
-                std::unique_lock<std::mutex> kept{guard_};
+                std::unique_lock<std::mutex> kept{queue.guard};
 
-                stirred_.wait(kept, [this] { return !ready_.empty() || stopping_; });
+                queue.stirred.wait(kept, [&queue] { return !queue.ready.empty() || queue.stopping; });
 
-                if (ready_.empty()) return;
+                if (queue.ready.empty()) return;
 
-                next = std::move(ready_.front());
-                ready_.pop_front();
+                next = std::move(queue.ready.front());
+                queue.ready.pop_front();
             }
 
             next(own);
         }
     }
 
-    std::mutex guard_;
-    std::condition_variable stirred_;
-    std::deque<Work> ready_;
-    bool stopping_ = false;
+    std::shared_ptr<Queue> queue_;
     std::thread thread_;
 };
 
@@ -376,47 +388,29 @@ constexpr std::uint64_t central_most = 64 * 1024 * 1024;
     return made;
 }
 
-// One archive open in libarchive for reading, on a worker of its own: `file`, the archive at
-// `where` of `format`. Everything named `…_now` runs on the worker.
-class Reading {
+// libarchive's reader on `file`, the archive at `where` of `format`, and what it reads through. It
+// lives on the worker of a `Reading`: everything here runs there, and every piece of work sent for it
+// holds it, so it goes on the worker, after the last.
+class Reader {
 public:
-    Reading(fs::File file, Path where, Format format, std::optional<std::string> password)
+    Reader(fs::File file, Path where, Format format, std::optional<std::string> password)
         : file_(std::move(file)), where_(std::move(where)), format_(format), password_(std::move(password)) {}
 
-    // libarchive's reader freed on the worker, before the worker ends.
-    ~Reading() {
-        worker_.send([held = archive_](Loop&) {
-            if (held != nullptr) archive_read_free(held);
-        });
+    // libarchive's reader freed and the password wiped.
+    ~Reader() {
+        if (archive_ != nullptr) archive_read_free(archive_);
 
         if (password_) crypto::wipe(*password_);
     }
 
-    Reading(const Reading&) = delete;
-    Reading& operator=(const Reading&) = delete;
+    Reader(const Reader&) = delete;
+    Reader& operator=(const Reader&) = delete;
 
-    // The whole table, the archive opened first.
-    [[nodiscard]] Task<std::shared_ptr<const Read>> listed() {
-        co_return co_await worker_.run<std::shared_ptr<const Read>>([this](Loop& on) { return list_now(on); });
-    }
+    // Given up: every read of the file from now on fails at once, so that what libarchive was
+    // doing for no one (a listing, the way to a member through a solid archive) ends within a
+    // piece rather than at its end.
+    void abandon() { abandoned_.store(true); }
 
-    // The archive opened.
-    [[nodiscard]] Task<void> opened() {
-        co_await worker_.run<void>([this](Loop& on) { open_now(on); });
-    }
-
-    // The header at the place `ordinal` among the archive's headers reached, the headers before it
-    // passed by; they come in order, each once.
-    [[nodiscard]] Task<void> reached(std::uint64_t ordinal) {
-        co_await worker_.run<void>([this, ordinal](Loop&) { reach_now(ordinal); });
-    }
-
-    // The next bytes of the member whose header was reached last, or nothing at its end.
-    [[nodiscard]] Task<std::optional<Bytes>> more() {
-        co_return co_await worker_.run<std::optional<Bytes>>([this](Loop&) { return more_now(); });
-    }
-
-private:
     // libarchive's reader set up for this format alone and opened on the file, through the
     // callbacks below.
     void open_now(Loop& on) {
@@ -454,11 +448,11 @@ private:
 
         if (password_) archive_read_add_passphrase(archive_, password_->c_str());
 
-        archive_read_set_passphrase_callback(archive_, this, &Reading::asked);
+        archive_read_set_passphrase_callback(archive_, this, &Reader::asked);
         archive_read_set_callback_data(archive_, this);
-        archive_read_set_read_callback(archive_, &Reading::read);
-        archive_read_set_seek_callback(archive_, &Reading::seek);
-        archive_read_set_skip_callback(archive_, &Reading::skip);
+        archive_read_set_read_callback(archive_, &Reader::read);
+        archive_read_set_seek_callback(archive_, &Reader::seek);
+        archive_read_set_skip_callback(archive_, &Reader::skip);
 
         if (archive_read_open1(archive_) != ARCHIVE_OK) fail_now();
 
@@ -495,6 +489,28 @@ private:
         return made;
     }
 
+    // The header at `ordinal` reached.
+    void reach_now(std::uint64_t ordinal) {
+        while (read_ <= ordinal) {
+            if (header_now() == nullptr) throw Trouble{Kind::malformed, "The archive changed since it was listed.", where_.text()};
+        }
+    }
+
+    // The next bytes of the current member.
+    [[nodiscard]] std::optional<Bytes> more_now() {
+        Bytes made(piece);
+        const la_ssize_t told = archive_read_data(archive_, made.data(), made.size());
+
+        if (told < 0) fail_now();
+
+        if (told == 0) return std::nullopt;
+
+        made.resize(static_cast<std::size_t>(told));
+
+        return made;
+    }
+
+private:
     // The packed sizes of a zip's members, which libarchive does not tell, from its central
     // directory: given only when the directory holds as many members as libarchive read, each of
     // the size libarchive found, else left unknown (0) for all.
@@ -518,13 +534,6 @@ private:
         for (std::size_t at = 0; at < made.members.size(); ++at) made.members[at].packed = told[static_cast<std::size_t>(made.ordinals[at])].packed;
     }
 
-    // The header at `ordinal` reached.
-    void reach_now(std::uint64_t ordinal) {
-        while (read_ <= ordinal) {
-            if (header_now() == nullptr) throw Trouble{Kind::malformed, "The archive changed since it was listed.", where_.text()};
-        }
-    }
-
     // The next header, or nothing after the last.
     [[nodiscard]] archive_entry* header_now() {
         archive_entry* entry = nullptr;
@@ -537,20 +546,6 @@ private:
         ++read_;
 
         return entry;
-    }
-
-    // The next bytes of the current member.
-    [[nodiscard]] std::optional<Bytes> more_now() {
-        Bytes made(piece);
-        const la_ssize_t told = archive_read_data(archive_, made.data(), made.size());
-
-        if (told < 0) fail_now();
-
-        if (told == 0) return std::nullopt;
-
-        made.resize(static_cast<std::size_t>(told));
-
-        return made;
     }
 
     // What made libarchive fail, thrown: what a callback caught, a password missing or wrong, an
@@ -575,14 +570,21 @@ private:
     static const char* asked(struct archive* held, void* data) {
         (void)held;
 
-        static_cast<Reading*>(data)->asked_ = true;
+        static_cast<Reader*>(data)->asked_ = true;
 
         return nullptr;
     }
 
-    // The next bytes of the file for libarchive, read on the worker's loop.
+    // The next bytes of the file for libarchive, read on the worker's loop; none once the reading
+    // was given up.
     static la_ssize_t read(struct archive* held, void* data, const void** buffer) {
-        auto& self = *static_cast<Reading*>(data);
+        auto& self = *static_cast<Reader*>(data);
+
+        if (self.abandoned_.load()) {
+            archive_set_error(held, ECANCELED, "The reading was given up");
+
+            return -1;
+        }
 
         try {
             self.buffer_ = tal::wait(*self.loop_, self.file_.read(self.at_, piece));
@@ -602,7 +604,7 @@ private:
     static la_int64_t seek(struct archive* held, void* data, la_int64_t offset, int whence) {
         (void)held;
 
-        auto& self = *static_cast<Reading*>(data);
+        auto& self = *static_cast<Reader*>(data);
         const auto size = static_cast<la_int64_t>(self.size_);
         la_int64_t from = 0;
 
@@ -620,7 +622,7 @@ private:
     static la_int64_t skip(struct archive* held, void* data, la_int64_t request) {
         (void)held;
 
-        auto& self = *static_cast<Reading*>(data);
+        auto& self = *static_cast<Reader*>(data);
 
         if (request <= 0) return 0;
 
@@ -644,6 +646,48 @@ private:
     std::exception_ptr failed_;
     bool asked_ = false;
     bool opened_ = false;
+    std::atomic<bool> abandoned_{false};
+};
+
+// One archive open in libarchive for reading, on a worker of its own. Letting it go gives up what
+// the worker was doing and leaves the reader to the worker; nothing waits for it.
+class Reading {
+public:
+    Reading(fs::File file, Path where, Format format, std::optional<std::string> password)
+        : reader_(std::make_shared<Reader>(std::move(file), std::move(where), format, std::move(password))) {}
+
+    // The reader given up and sent to the worker, to go there after the work sent before.
+    ~Reading() {
+        reader_->abandon();
+        worker_.send([reader = std::move(reader_)](Loop&) mutable { reader.reset(); });
+    }
+
+    Reading(const Reading&) = delete;
+    Reading& operator=(const Reading&) = delete;
+
+    // The whole table, the archive opened first.
+    [[nodiscard]] Task<std::shared_ptr<const Read>> listed() {
+        co_return co_await worker_.run<std::shared_ptr<const Read>>([reader = reader_](Loop& on) { return reader->list_now(on); });
+    }
+
+    // The archive opened.
+    [[nodiscard]] Task<void> opened() {
+        co_await worker_.run<void>([reader = reader_](Loop& on) { reader->open_now(on); });
+    }
+
+    // The header at the place `ordinal` among the archive's headers reached, the headers before it
+    // passed by; they come in order, each once.
+    [[nodiscard]] Task<void> reached(std::uint64_t ordinal) {
+        co_await worker_.run<void>([reader = reader_, ordinal](Loop&) { reader->reach_now(ordinal); });
+    }
+
+    // The next bytes of the member whose header was reached last, or nothing at its end.
+    [[nodiscard]] Task<std::optional<Bytes>> more() {
+        co_return co_await worker_.run<std::optional<Bytes>>([reader = reader_](Loop&) { return reader->more_now(); });
+    }
+
+private:
+    std::shared_ptr<Reader> reader_;
     Worker worker_;
 };
 
@@ -687,44 +731,25 @@ private:
     std::optional<std::size_t> current_;
 };
 
-// One archive written by libarchive into `into`, on a worker of its own. Everything named `…_now`
-// runs on the worker.
-class Writing {
+// libarchive's writer into `into`, an archive of `format`, and what it writes through. It lives on
+// the worker of a `Writing`, as a `Reader` lives on the worker of a `Reading`.
+class Writer {
 public:
-    Writing(fs::File into, Format format) : into_(std::move(into)), format_(format) {}
+    Writer(fs::File into, Format format) : into_(std::move(into)), format_(format) {}
 
-    // libarchive's writer freed on the worker, before the worker ends; an archive not finished
-    // stays unfinished.
-    ~Writing() {
-        worker_.send([held = archive_](Loop&) {
-            if (held != nullptr) archive_write_free(held);
-        });
+    // libarchive's writer freed; an archive not finished stays unfinished.
+    ~Writer() {
+        if (archive_ != nullptr) archive_write_free(archive_);
     }
 
-    Writing(const Writing&) = delete;
-    Writing& operator=(const Writing&) = delete;
+    Writer(const Writer&) = delete;
+    Writer& operator=(const Writer&) = delete;
 
-    // The writer set up for the format and opened on the file.
-    [[nodiscard]] Task<void> opened() {
-        co_await worker_.run<void>([this](Loop& on) { open_now(on); });
-    }
+    // Given up: every write into the file from now on fails at once, so that libarchive, which
+    // ends an archive when its writer is freed (a 7z writes its streams only then), does not write
+    // it out for no one.
+    void abandon() { abandoned_.store(true); }
 
-    // The header of `member` written.
-    [[nodiscard]] Task<void> headed(Member member) {
-        co_await worker_.run<void>([this, member = std::move(member)](Loop&) { head_now(member); });
-    }
-
-    // `some` written as the next bytes of the current member.
-    [[nodiscard]] Task<void> written(Bytes some) {
-        co_await worker_.run<void>([this, some = std::move(some)](Loop&) { write_now(some); });
-    }
-
-    // The archive ended and the file flushed.
-    [[nodiscard]] Task<void> finished() {
-        co_await worker_.run<void>([this](Loop& on) { finish_now(on); });
-    }
-
-private:
     // libarchive's writer set up for the format (zip deflated, 7z through LZMA2, tar as pax)
     // and opened on the file.
     void open_now(Loop& on) {
@@ -769,7 +794,7 @@ private:
         // No padding after the end: the last block as long as what it holds.
         archive_write_set_bytes_in_last_block(archive_, 1);
 
-        if (archive_write_open2(archive_, this, nullptr, &Writing::write, nullptr, nullptr) != ARCHIVE_OK) fail_now();
+        if (archive_write_open2(archive_, this, nullptr, &Writer::write, nullptr, nullptr) != ARCHIVE_OK) fail_now();
     }
 
     // The header of `member` written, the member before checked whole. A warning counts as a
@@ -832,6 +857,7 @@ private:
         tal::wait(on, into_.flush());
     }
 
+private:
     // The member before was given whole.
     void check_whole() const {
         if (left_ != 0) throw Trouble{Kind::malformed, "A member to pack is shorter than it said: " + named_ + "."};
@@ -846,9 +872,16 @@ private:
         throw Trouble{Kind::other, std::string{"libarchive: "} + (said != nullptr ? said : "the archive cannot be written") + "."};
     }
 
-    // libarchive's bytes written into the file on the worker's loop.
+    // libarchive's bytes written into the file on the worker's loop; none once the writing was
+    // given up.
     static la_ssize_t write(struct archive* held, void* data, const void* buffer, size_t length) {
-        auto& self = *static_cast<Writing*>(data);
+        auto& self = *static_cast<Writer*>(data);
+
+        if (self.abandoned_.load()) {
+            archive_set_error(held, ECANCELED, "The writing was given up");
+
+            return -1;
+        }
 
         try {
             const auto* from = static_cast<const std::byte*>(buffer);
@@ -873,6 +906,46 @@ private:
     std::uint64_t left_ = 0;
     std::string named_;
     std::exception_ptr failed_;
+    std::atomic<bool> abandoned_{false};
+};
+
+// One archive written by libarchive, on a worker of its own. Letting it go gives up the writing and
+// leaves the writer to the worker; nothing waits for it.
+class Writing {
+public:
+    Writing(fs::File into, Format format) : writer_(std::make_shared<Writer>(std::move(into), format)) {}
+
+    // The writer given up and sent to the worker, to go there after the work sent before.
+    ~Writing() {
+        writer_->abandon();
+        worker_.send([writer = std::move(writer_)](Loop&) mutable { writer.reset(); });
+    }
+
+    Writing(const Writing&) = delete;
+    Writing& operator=(const Writing&) = delete;
+
+    // The writer set up for the format and opened on the file.
+    [[nodiscard]] Task<void> opened() {
+        co_await worker_.run<void>([writer = writer_](Loop& on) { writer->open_now(on); });
+    }
+
+    // The header of `member` written.
+    [[nodiscard]] Task<void> headed(Member member) {
+        co_await worker_.run<void>([writer = writer_, member = std::move(member)](Loop&) { writer->head_now(member); });
+    }
+
+    // `some` written as the next bytes of the current member.
+    [[nodiscard]] Task<void> written(Bytes some) {
+        co_await worker_.run<void>([writer = writer_, some = std::move(some)](Loop&) { writer->write_now(some); });
+    }
+
+    // The archive ended and the file flushed.
+    [[nodiscard]] Task<void> finished() {
+        co_await worker_.run<void>([writer = writer_](Loop& on) { writer->finish_now(on); });
+    }
+
+private:
+    std::shared_ptr<Writer> writer_;
     Worker worker_;
 };
 
