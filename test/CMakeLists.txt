@@ -65,7 +65,7 @@ endif()
 # Archives: the adapter of libarchive for tal, every format it writes written and read back, and
 # hostile archives.
 if(ADAPTERS_LIBARCHIVE)
-  list(APPEND ADAPTERS_TEST_SOURCES ../tal/test/packing.cpp)
+  list(APPEND ADAPTERS_TEST_SOURCES ../tal/test/packing.cpp ../tal/test/sealing.cpp)
 endif()
 
 add_executable(talcite-adapters-test ${ADAPTERS_TEST_SOURCES})

@@ -17,6 +17,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -27,6 +28,8 @@
 #include "tal/executor.hpp"
 #include "tal/text.hpp"
 #include "tal/trouble.hpp"
+
+#include "sevenzip.hpp"
 
 // All knowledge of libarchive is in this file: the adapter lists, unpacks and packs archives for
 // tal's port `Archiving`, and tal does the rest (names laid out safely, links and unsafe names
@@ -44,11 +47,16 @@
 // a zip and nothing else: every other reader would be attack surface for a foreign file. A filter
 // that libarchive would run as an outside program (gzip, xz, bzip2 or zstd, when built without the
 // library) counts as missing: nothing here starts programs.
+//
+// A 7z is encrypted and decrypted beside libarchive, which knows no way to do it (`sevenzip.hpp`):
+// read, it gets the plain archive an encrypted one was made from; written, it only packs.
 namespace tal::adapters::libarchive {
 
 namespace {
 
+using archive::Encryption;
 using archive::Format;
+using archive::Lock;
 using archive::Member;
 using archive::Refusal;
 
@@ -77,7 +85,7 @@ public:
         }
 
         queue_->stirred.notify_one();
-        io().post([thread = std::move(thread_)]() mutable { thread.join(); });
+        io().post([left = Leaving{std::move(thread_)}]() mutable { left.thread.join(); });
     }
 
     Worker(const Worker&) = delete;
@@ -120,6 +128,22 @@ public:
     }
 
 private:
+    // The thread on its way to the pool; the pool of a program that ends may drop it unjoined, and it
+    // is let go then: it holds all it needs, and ends by itself.
+    struct Leaving {
+        explicit Leaving(std::thread one) : thread(std::move(one)) {}
+
+        // The thread let go, unless it was joined.
+        ~Leaving() {
+            if (thread.joinable()) thread.detach();
+        }
+
+        Leaving(Leaving&&) noexcept = default;
+        Leaving& operator=(Leaving&&) = delete;
+
+        std::thread thread;
+    };
+
     // The work sent to the thread, and whether the worker was let go.
     struct Queue {
         std::mutex guard;
@@ -182,7 +206,8 @@ private:
 
 // A table listed by libarchive: the members, each with its place among the archive's headers
 // (`ordinals`; devices and other kinds tal does not hold are left out), and the password it was
-// opened with, for unpacking it again; the password is wiped when the table goes.
+// opened with, for unpacking it again (of a 7z with the keys made from it, which are slow to
+// make); the password is wiped when the table goes.
 struct Read final : archive::Listed {
     // The password wiped.
     ~Read() override {
@@ -191,6 +216,7 @@ struct Read final : archive::Listed {
 
     Path where;
     std::optional<std::string> password;
+    std::shared_ptr<sevenzip::Keys> keys;
     std::vector<std::uint64_t> ordinals;
 };
 
@@ -266,6 +292,26 @@ struct Read final : archive::Listed {
     return told == ARCHIVE_OK;
 }
 
+// Whether the system, or tal in its place, sums by SHA-256, which the key of a 7z is made by.
+[[nodiscard]] bool summable() {
+    try {
+        return !crypto::summed(crypto::Sum::sha256, {}).empty();
+    } catch (const Trouble&) {
+        return false;
+    }
+}
+
+// Whether what a 7z is encrypted from can be packed in this process: bare, through xz from its
+// library.
+[[nodiscard]] bool sealable() {
+    struct archive* probe = archive_write_new();
+    const bool made = archive_write_set_format_raw(probe) == ARCHIVE_OK && archive_write_add_filter_xz(probe) == ARCHIVE_OK;
+
+    archive_write_free(probe);
+
+    return made;
+}
+
 // Whether libarchive writes `format` in this process: zip, 7z, and tar plain or through gzip or xz
 // from their libraries.
 [[nodiscard]] bool writable(Format format) {
@@ -286,12 +332,26 @@ struct Read final : archive::Listed {
     return told == ARCHIVE_OK;
 }
 
-// A member as a zip's central directory tells of it: where its local header lies, and its sizes
-// packed and whole.
+// The names libarchive gives its ways to encrypt a zip.
+[[nodiscard]] std::string encryption_option(Encryption one) { return one == Encryption::zipcrypto ? "zipcrypt" : "aes256"; }
+
+// Whether libarchive writes a zip encrypted by `one` with the cryptography it was built with.
+[[nodiscard]] bool encryptable(Encryption one) {
+    struct archive* probe = archive_write_new();
+    const bool made = archive_write_set_format_zip(probe) == ARCHIVE_OK && archive_write_set_format_option(probe, "zip", "encryption", encryption_option(one).c_str()) == ARCHIVE_OK;
+
+    archive_write_free(probe);
+
+    return made;
+}
+
+// A member as a zip's central directory tells of it: where its local header lies, its sizes packed
+// and whole, and how it is encrypted.
 struct Central {
     std::uint64_t at = 0;
     std::uint64_t packed = 0;
     std::uint64_t size = 0;
+    Encryption encryption = Encryption::none;
 };
 
 // The most of a central directory read for the packed sizes; a larger one goes without them.
@@ -351,6 +411,9 @@ constexpr std::uint64_t central_most = 64 * 1024 * 1024;
         if (le(table, at, 4) != 0x02014b50) throw Trouble{Kind::malformed, "The zip's directory is damaged."};
 
         Central entry{le(table, at + 42, 4), le(table, at + 20, 4), le(table, at + 24, 4)};
+
+        if ((le(table, at + 8, 2) & 1) != 0) entry.encryption = le(table, at + 10, 2) == 99 ? Encryption::aes256 : Encryption::zipcrypto;
+
         const std::uint64_t named = le(table, at + 28, 2);
         const std::uint64_t extra = le(table, at + 30, 2);
         const std::uint64_t remark = le(table, at + 32, 2);
@@ -389,12 +452,12 @@ constexpr std::uint64_t central_most = 64 * 1024 * 1024;
 }
 
 // libarchive's reader on `file`, the archive at `where` of `format`, and what it reads through. It
-// lives on the worker of a `Reading`: everything here runs there, and every piece of work sent for it
-// holds it, so it goes on the worker, after the last.
+// lives on the worker of a `Reading`: everything here runs there, and every piece of work sent for
+// it holds it, so it goes on the worker, after the last.
 class Reader {
 public:
-    Reader(fs::File file, Path where, Format format, std::optional<std::string> password)
-        : file_(std::move(file)), where_(std::move(where)), format_(format), password_(std::move(password)) {}
+    Reader(fs::File file, Path where, Format format, std::optional<std::string> password, std::shared_ptr<sevenzip::Keys> keys)
+        : file_(std::move(file)), where_(std::move(where)), format_(format), password_(std::move(password)), keys_(std::move(keys)) {}
 
     // libarchive's reader freed and the password wiped.
     ~Reader() {
@@ -411,10 +474,19 @@ public:
     // piece rather than at its end.
     void abandon() { abandoned_.store(true); }
 
-    // libarchive's reader set up for this format alone and opened on the file, through the
-    // callbacks below.
+    // libarchive's reader set up for this format alone and opened on the file (an encrypted 7z
+    // decrypted under it), through the callbacks below.
     void open_now(Loop& on) {
         loop_ = &on;
+
+        if (format_ == Format::sevenzip) {
+            sevenzip::Unsealed made = sevenzip::unsealed(on, file_, keys_, where_);
+
+            encrypted_ = made.encrypted;
+            names_hidden_ = made.names_hidden;
+            file_ = std::move(made.file);
+        }
+
         size_ = tal::wait(on, file_.size());
         archive_ = archive_read_new();
 
@@ -468,13 +540,19 @@ public:
         made->format = format_;
         made->where = where_;
         made->password = password_;
+        made->keys = keys_;
+        made->names_hidden = names_hidden_;
+
+        if (encrypted_) made->encryption = Encryption::aes256;
 
         for (;;) {
             archive_entry* entry = header_now();
 
             if (entry == nullptr) break;
 
-            std::optional<Member> one = member_of(entry, password_.has_value() && format_ == Format::zip);
+            std::optional<Member> one = member_of(entry, password_.has_value() && (format_ == Format::zip || format_ == Format::sevenzip));
+
+            if (archive_entry_is_encrypted(entry) != 0) made->encryption = Encryption::aes256;
 
             if (!one) continue;
 
@@ -513,7 +591,8 @@ public:
 private:
     // The packed sizes of a zip's members, which libarchive does not tell, from its central
     // directory: given only when the directory holds as many members as libarchive read, each of
-    // the size libarchive found, else left unknown (0) for all.
+    // the size libarchive found, else left unknown (0) for all. The directory tells how the members
+    // are encrypted too: by AES (as it stands while nothing says otherwise) when any is.
     void note_packed(Loop& on, Read& made) const {
         std::vector<Central> told;
 
@@ -524,6 +603,9 @@ private:
         }
 
         if (told.size() != read_) return;
+
+        if (made.encryption != Encryption::none && std::none_of(told.begin(), told.end(), [](const Central& one) { return one.encryption == Encryption::aes256; }))
+            made.encryption = Encryption::zipcrypto;
 
         for (std::size_t at = 0; at < made.members.size(); ++at) {
             const Central& one = told[static_cast<std::size_t>(made.ordinals[at])];
@@ -637,6 +719,7 @@ private:
     Path where_;
     Format format_;
     std::optional<std::string> password_;
+    std::shared_ptr<sevenzip::Keys> keys_;
     Loop* loop_ = nullptr;
     struct archive* archive_ = nullptr;
     std::uint64_t size_ = 0;
@@ -646,6 +729,8 @@ private:
     std::exception_ptr failed_;
     bool asked_ = false;
     bool opened_ = false;
+    bool encrypted_ = false;
+    bool names_hidden_ = false;
     std::atomic<bool> abandoned_{false};
 };
 
@@ -653,8 +738,8 @@ private:
 // the worker was doing and leaves the reader to the worker; nothing waits for it.
 class Reading {
 public:
-    Reading(fs::File file, Path where, Format format, std::optional<std::string> password)
-        : reader_(std::make_shared<Reader>(std::move(file), std::move(where), format, std::move(password))) {}
+    Reading(fs::File file, Path where, Format format, std::optional<std::string> password, std::shared_ptr<sevenzip::Keys> keys)
+        : reader_(std::make_shared<Reader>(std::move(file), std::move(where), format, std::move(password), std::move(keys))) {}
 
     // The reader given up and sent to the worker, to go there after the work sent before.
     ~Reading() {
@@ -735,11 +820,13 @@ private:
 // the worker of a `Writing`, as a `Reader` lives on the worker of a `Reading`.
 class Writer {
 public:
-    Writer(fs::File into, Format format) : into_(std::move(into)), format_(format) {}
+    Writer(fs::File into, Format format, std::optional<Lock> lock) : into_(std::move(into)), format_(format), lock_(std::move(lock)) {}
 
-    // libarchive's writer freed; an archive not finished stays unfinished.
+    // libarchive's writer freed and the password wiped; an archive not finished stays unfinished.
     ~Writer() {
         if (archive_ != nullptr) archive_write_free(archive_);
+
+        if (lock_) crypto::wipe(lock_->password);
     }
 
     Writer(const Writer&) = delete;
@@ -750,8 +837,9 @@ public:
     // it out for no one.
     void abandon() { abandoned_.store(true); }
 
-    // libarchive's writer set up for the format (zip deflated, 7z through LZMA2, tar as pax)
-    // and opened on the file.
+    // libarchive's writer set up for the format (zip deflated and encrypted by the lock, 7z through
+    // LZMA2, tar as pax) and opened on the file; for a 7z encrypted by the lock, set up to pack
+    // alone, into what is encrypted (`sevenzip::Sealing`), and opened by the first byte there is.
     void open_now(Loop& on) {
         loop_ = &on;
         archive_ = archive_write_new();
@@ -760,11 +848,26 @@ public:
 
         int told = ARCHIVE_OK;
 
+        if (lock_ && format_ == Format::sevenzip) {
+            sealing_ = std::make_unique<sevenzip::Sealing>(into_, *lock_);
+            told = archive_write_set_format_raw(archive_);
+
+            if (told == ARCHIVE_OK) told = archive_write_add_filter_xz(archive_);
+
+            if (told != ARCHIVE_OK) fail_now();
+
+            return;
+        }
+
         switch (format_) {
         case Format::zip:
             told = archive_write_set_format_zip(archive_);
 
             if (told == ARCHIVE_OK) told = archive_write_zip_set_compression_deflate(archive_);
+
+            if (told == ARCHIVE_OK && lock_) told = archive_write_set_format_option(archive_, "zip", "encryption", encryption_option(lock_->encryption).c_str());
+
+            if (told == ARCHIVE_OK && lock_) told = archive_write_set_passphrase(archive_, lock_->password.c_str());
 
             break;
         case Format::sevenzip:
@@ -791,10 +894,7 @@ public:
 
         if (told != ARCHIVE_OK) fail_now();
 
-        // No padding after the end: the last block as long as what it holds.
-        archive_write_set_bytes_in_last_block(archive_, 1);
-
-        if (archive_write_open2(archive_, this, nullptr, &Writer::write, nullptr, nullptr) != ARCHIVE_OK) fail_now();
+        begin_now();
     }
 
     // The header of `member` written, the member before checked whole. A warning counts as a
@@ -808,11 +908,20 @@ public:
 
         if (name.empty()) throw Trouble{Kind::malformed, "A member to pack has no name."};
 
+        const bool folder = member.type == fs::Type::folder;
+
+        named_ = name;
+        left_ = folder ? 0 : member.size;
+
+        if (sealing_ != nullptr) {
+            sealing_->begin(member, name);
+
+            return;
+        }
+
         archive_entry* entry = archive_entry_new();
 
         if (entry == nullptr) throw Trouble{Kind::other, "libarchive: no memory for a header."};
-
-        const bool folder = member.type == fs::Type::folder;
 
         archive_entry_set_pathname_utf8(entry, name.c_str());
         archive_entry_set_filetype(entry, folder ? AE_IFDIR : AE_IFREG);
@@ -831,16 +940,19 @@ public:
         archive_entry_free(entry);
 
         if (told != ARCHIVE_OK) fail_now();
-
-        named_ = name;
-        left_ = folder ? 0 : member.size;
     }
 
     // `some` written into the current member, no more than it said it holds.
     void write_now(const Bytes& some) {
         if (some.size() > left_) throw Trouble{Kind::malformed, "A member to pack is longer than it said: " + named_ + "."};
 
-        const la_ssize_t told = archive_write_data(archive_, some.data(), some.size());
+        if (sealing_ != nullptr) {
+            sealing_->count(some);
+
+            if (!begun_ && !some.empty()) begin_stream();
+        }
+
+        const la_ssize_t told = some.empty() ? 0 : archive_write_data(archive_, some.data(), some.size());
 
         if (told < 0 || static_cast<std::size_t>(told) != some.size()) fail_now();
 
@@ -852,12 +964,48 @@ public:
     void finish_now(Loop& on) {
         check_whole();
 
+        if (sealing_ != nullptr) {
+            if (begun_ && archive_write_close(archive_) != ARCHIVE_OK) fail_now();
+
+            sealing_->finish(on);
+
+            return;
+        }
+
         if (archive_write_close(archive_) != ARCHIVE_OK) fail_now();
 
         tal::wait(on, into_.flush());
     }
 
 private:
+    // The writer opened on what it writes into.
+    void begin_now() {
+        // No padding after the end: the last block as long as what it holds.
+        archive_write_set_bytes_in_last_block(archive_, 1);
+
+        if (archive_write_open2(archive_, this, nullptr, &Writer::write, nullptr, nullptr) != ARCHIVE_OK) fail_now();
+    }
+
+    // The one stream all the files of an encrypted 7z are packed into begun.
+    void begin_stream() {
+        begin_now();
+
+        archive_entry* entry = archive_entry_new();
+
+        if (entry == nullptr) throw Trouble{Kind::other, "libarchive: no memory for a header."};
+
+        archive_entry_set_pathname(entry, "stream");
+        archive_entry_set_filetype(entry, AE_IFREG);
+
+        const int told = archive_write_header(archive_, entry);
+
+        archive_entry_free(entry);
+
+        if (told != ARCHIVE_OK) fail_now();
+
+        begun_ = true;
+    }
+
     // The member before was given whole.
     void check_whole() const {
         if (left_ != 0) throw Trouble{Kind::malformed, "A member to pack is shorter than it said: " + named_ + "."};
@@ -886,6 +1034,12 @@ private:
         try {
             const auto* from = static_cast<const std::byte*>(buffer);
 
+            if (self.sealing_ != nullptr) {
+                self.sealing_->feed(*self.loop_, std::span<const std::byte>{from, length});
+
+                return static_cast<la_ssize_t>(length);
+            }
+
             tal::wait(*self.loop_, self.into_.write(self.at_, Bytes(from, from + length)));
             self.at_ += length;
 
@@ -900,11 +1054,14 @@ private:
 
     fs::File into_;
     Format format_;
+    std::optional<Lock> lock_;
     Loop* loop_ = nullptr;
     struct archive* archive_ = nullptr;
     std::uint64_t at_ = 0;
     std::uint64_t left_ = 0;
     std::string named_;
+    std::unique_ptr<sevenzip::Sealing> sealing_;
+    bool begun_ = false;
     std::exception_ptr failed_;
     std::atomic<bool> abandoned_{false};
 };
@@ -913,7 +1070,7 @@ private:
 // leaves the writer to the worker; nothing waits for it.
 class Writing {
 public:
-    Writing(fs::File into, Format format) : writer_(std::make_shared<Writer>(std::move(into), format)) {}
+    Writing(fs::File into, Format format, std::optional<Lock> lock) : writer_(std::make_shared<Writer>(std::move(into), format, std::move(lock))) {}
 
     // The writer given up and sent to the worker, to go there after the work sent before.
     ~Writing() {
@@ -959,6 +1116,12 @@ public:
 
             if (writable(one)) writes_.push_back(one);
         }
+
+        for (const Encryption one : {Encryption::aes256, Encryption::zipcrypto}) {
+            if (writes(Format::zip) && encryptable(one)) encrypts_.push_back(one);
+        }
+
+        seals_ = sums_ && writes(Format::sevenzip) && sealable();
     }
 
     // libarchive and its version.
@@ -970,8 +1133,18 @@ public:
     // Whether libarchive writes `format` here.
     [[nodiscard]] bool writes(Format format) const override { return std::find(writes_.begin(), writes_.end(), format) != writes_.end(); }
 
-    // Whether libarchive reads `format` locked by a password: zip alone, the old way and AES.
-    [[nodiscard]] bool decrypts(Format format) const override { return format == Format::zip && reads(format); }
+    // Whether `format` is read locked by a password: zip, the old way and AES, and 7z.
+    [[nodiscard]] bool decrypts(Format format) const override { return (format == Format::zip || (format == Format::sevenzip && sums_)) && reads(format); }
+
+    // The ways `format` is encrypted here: zip by AES-256 and the old way, 7z by AES-256.
+    [[nodiscard]] std::vector<Encryption> encrypts(Format format) const override {
+        if (format == Format::zip) return encrypts_;
+
+        return hides_names(format) ? std::vector<Encryption>{Encryption::aes256} : std::vector<Encryption>{};
+    }
+
+    // Whether the names in `format` can be hidden too: in a 7z.
+    [[nodiscard]] bool hides_names(Format format) const override { return format == Format::sevenzip && seals_; }
 
     // The table of `file`, the archive at `where` of `format`, opened with `password` if given.
     Task<std::shared_ptr<const archive::Listed>> listed(fs::File file, Path where, Format format, std::optional<std::string> password) override {
@@ -981,7 +1154,8 @@ public:
             throw Trouble{Kind::unsupported, "Not an archive libarchive reads here.", where.text()};
         }
 
-        Reading reading{std::move(file), std::move(where), format, std::move(password)};
+        std::shared_ptr<sevenzip::Keys> keys = format == Format::sevenzip ? sevenzip::keys_of(password) : nullptr;
+        Reading reading{std::move(file), std::move(where), format, std::move(password), std::move(keys)};
 
         co_return co_await reading.listed();
     }
@@ -992,7 +1166,7 @@ public:
 
         if (read == nullptr) throw Trouble{Kind::other, "The archive was listed by another reader."};
 
-        auto reading = std::make_unique<Reading>(std::move(file), read->where, read->format, read->password);
+        auto reading = std::make_unique<Reading>(std::move(file), read->where, read->format, read->password, read->keys);
 
         co_await reading->opened();
 
@@ -1000,11 +1174,18 @@ public:
     }
 
     // A new archive of `format` written into `into` from what `from` gives: files and folders,
-    // each file's bytes as long as it said.
-    Task<void> packed(fs::File into, Format format, archive::Packing& from) override {
-        if (!writes(format)) throw Trouble{Kind::unsupported, "libarchive writes no archives of this format here."};
+    // each file's bytes as long as it said, encrypted by `lock` when there is one.
+    Task<void> packed(fs::File into, Format format, archive::Packing& from, std::optional<Lock> lock) override {
+        const std::vector<Encryption> known = encrypts(format);
+        const bool refused = lock && ((lock->names && !hides_names(format)) || std::find(known.begin(), known.end(), lock->encryption) == known.end());
 
-        Writing writing{std::move(into), format};
+        if (!writes(format) || refused) {
+            if (lock) crypto::wipe(lock->password);
+
+            throw Trouble{Kind::unsupported, refused ? "libarchive does not encrypt archives of this format so here." : "libarchive writes no archives of this format here."};
+        }
+
+        Writing writing{std::move(into), format, std::move(lock)};
 
         co_await writing.opened();
 
@@ -1033,6 +1214,9 @@ private:
     std::string name_;
     std::vector<Format> reads_;
     std::vector<Format> writes_;
+    std::vector<Encryption> encrypts_;
+    bool sums_ = summable();
+    bool seals_ = false;
 };
 
 }

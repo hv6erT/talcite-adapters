@@ -31,7 +31,7 @@ ports:
 | `ADAPTERS_OPENSSL` | `tal-openssl` | `openssl::cipher()` | X25519 and AES-256-GCM (`crypto::Cipher`) | any, system OpenSSL |
 | | | `openssl::tls()` | TLS 1.2 and 1.3 (`net::Tls`) | |
 | `ADAPTERS_STB` | `tal-stb` | `stb::decoding()` | PNG, JPEG and BMP images (`media::Decoding`), chained before tal-media's own (`media::Chain`), which keep GIF | any |
-| `ADAPTERS_LIBARCHIVE` | `tal-libarchive` | `libarchive::archiving()` | archives (`archive::Archiving`): reads zip, 7z, RAR, tar plain and through gzip, xz, bzip2 or zstd; writes zip, 7z, tar, tar.gz and tar.xz; passwords for reading zip (libarchive decrypts no 7z or RAR) | any, libarchive 3.4 or newer |
+| `ADAPTERS_LIBARCHIVE` | `tal-libarchive` | `libarchive::archiving()` | archives (`archive::Archiving`): reads zip, 7z, RAR, tar plain and through gzip, xz, bzip2 or zstd; writes zip, 7z, tar, tar.gz and tar.xz; passwords for reading and writing zip and 7z (7z beside libarchive, which knows no encryption of it; no RAR) | any, libarchive 3.4 or newer |
 
 All other functions are in the namespace `talcite::adapters`. Notes:
 
@@ -50,8 +50,13 @@ All other functions are in the namespace `talcite::adapters`. Notes:
   its bytes synchronously while tal's files give them through tasks; no pool thread waits on it.
   Only the reader and filter of the archive's format are enabled, and a filter libarchive would
   run as an outside program counts as missing. Names, links and sizes are checked by tal, as for
-  its own readers. A password is kept only in memory and wiped with the table it opened. Only zip
-  is decrypted (the old way and AES); an encrypted 7z or RAR is denied as locked.
+  its own readers. A password is kept only in memory and wiped with the table it opened. Zip is
+  encrypted and decrypted by libarchive (AES-256 and the old way). Encrypted 7z, which libarchive
+  neither reads nor writes, is handled here: read, libarchive gets the plain archive it was made
+  from, decrypted as it is read and never written down; written, libarchive packs one stream of
+  LZMA2 and the encrypted archive around it is made here, with the names hidden when asked. Its key
+  needs SHA-256 (the system's, or tal's own by TAL_OWN_SUMS); without it no password for 7z is
+  known. An encrypted RAR is denied as locked.
 - The tags reader handles MP3 (ID3v1, ID3v2.2 to 2.4, APE), FLAC, Ogg Vorbis, Opus, FLAC in Ogg,
   MP4 and QuickTime (m4a, m4b, mp4, mov), WavPack, Monkey's Audio and Musepack. It only reads;
   WAV, AIFF, WMA, Matroska and raw AAC are not supported.
