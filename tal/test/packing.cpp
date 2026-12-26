@@ -736,6 +736,41 @@ TRIAL("libarchive: a 7z of nothing, of many names, and long archives packed in p
     }
 }
 
+// A member of a 7z that starts at a whole multiple of 64 KiB, the bytes before it and its own
+// packed into so little that they are read at once: libarchive, told to pass by what is before it,
+// takes the archive for one cut short, so the archive is read anew and the members before read
+// through. An archive that is damaged stays refused.
+TRIAL("libarchive: a member of a 7z behind a large one packed to almost nothing") {
+    tal::Loop loop;
+    auto memory = std::make_shared<tal::fs::Memory>();
+    const Bytes calm(std::size_t{1} << 20);
+
+    tal::wait(loop, memory->make(Path{"/home"}));
+    pack(loop, memory, Path{"/home/calm.7z"}, Format::sevenzip,
+         {Given{file_named("one.bin", calm.size()), calm, {}}, Given{folder_named("folder"), {}, {}}, Given{file_named("empty.txt", 0), {}, {}}, Given{file_named("two.bin", calm.size()), calm, {}},
+          Given{file_named("third.txt", 5), tal::bytes("third"), {}}, Given{file_named("fourth.txt", 6), tal::bytes("fourth"), {}}});
+
+    const Archive archive = opened(loop, memory, Path{"/home/calm.7z"});
+
+    SAME(text_of(loop, archive, "third.txt"), std::string{"third"});
+    SAME(text_of(loop, archive, "fourth.txt"), std::string{"fourth"});
+    OUGHT(tal::wait(loop, archive.read(archive.found(Path{"two.bin"}).value())) == calm);
+    OUGHT(tal::wait(loop, archive.extracted({{Path{"third.txt"}, Path{"/home/third.txt"}}, {Path{"fourth.txt"}, Path{"/home/fourth.txt"}}}, tal::fs::Conflict::fail)).empty());
+    SAME(tal::text::of(tal::wait(loop, memory->read(Path{"/home/third.txt"})).value()), std::string{"third"});
+    SAME(tal::text::of(tal::wait(loop, memory->read(Path{"/home/fourth.txt"})).value()), std::string{"fourth"});
+
+    Bytes damaged = tal::wait(loop, memory->read(Path{"/home/calm.7z"})).value();
+
+    for (std::size_t at = 60; at < 80; ++at) damaged[at] ^= std::byte{0xFF};
+
+    tal::wait(loop, memory->write(Path{"/home/damaged.7z"}, std::move(damaged)));
+
+    const Archive spoiled = opened(loop, memory, Path{"/home/damaged.7z"});
+
+    SAME(spoiled.members().size(), archive.members().size());
+    OUGHT(trouble_of(loop, spoiled.read(spoiled.found(Path{"third.txt"}).value())) == Kind::malformed);
+}
+
 #ifndef _WIN32
 // A 7z is packed straight into its file: with nowhere for temporary files it is packed all the same.
 TRIAL("libarchive: a 7z packed without a temporary file") {

@@ -555,8 +555,7 @@ public:
     // piece rather than at its end.
     void abandon() { abandoned_.store(true); }
 
-    // libarchive's reader set up for this format alone and opened on the file (an encrypted 7z
-    // decrypted under it), through the callbacks below.
+    // libarchive's reader opened on the file (an encrypted 7z decrypted under it).
     void open_now(Loop& on) {
         loop_ = &on;
 
@@ -569,6 +568,90 @@ public:
         }
 
         size_ = tal::wait(on, file_.size());
+        start_now();
+    }
+
+    // The table, the archive opened.
+    [[nodiscard]] std::shared_ptr<const Read> list_now(Loop& on) {
+        open_now(on);
+
+        auto made = std::make_shared<Read>();
+
+        made->format = format_;
+        made->where = where_;
+        made->password = password_;
+        made->keys = keys_;
+        made->names_hidden = names_hidden_;
+
+        if (encrypted_) made->encryption = Encryption::aes256;
+
+        for (;;) {
+            archive_entry* entry = header_now();
+
+            if (entry == nullptr) break;
+
+            std::optional<Member> one = member_of(entry, password_.has_value() && (format_ == Format::zip || format_ == Format::sevenzip));
+
+            if (archive_entry_is_encrypted(entry) != 0) made->encryption = Encryption::aes256;
+
+            if (!one) continue;
+
+            if (made->members.size() >= members_most) throw Trouble{Kind::malformed, "The archive holds too many members.", where_.text()};
+
+            made->members.push_back(std::move(*one));
+            made->ordinals.push_back(read_ - 1);
+        }
+
+        if (format_ == Format::zip) note_packed(on, *made);
+
+        return made;
+    }
+
+    // The header at `ordinal` reached, the bytes of the members before it read through when they
+    // are not to be passed by (`draining_`).
+    void reach_now(std::uint64_t ordinal) {
+        while (read_ <= ordinal) {
+            if (draining_ && read_ > 0) drain_now();
+
+            if (header_now() == nullptr) throw Trouble{Kind::malformed, "The archive changed since it was listed.", where_.text()};
+        }
+    }
+
+    // The next bytes of the current member. libarchive (3.7.2) takes a sound 7z for one cut short
+    // when the members it passed by end at a whole multiple of 64 KiB and all the packed bytes are
+    // in by then; it says so at the first bytes of the member after them. The archive is then read
+    // anew from its start with nothing passed by.
+    [[nodiscard]] std::optional<Bytes> more_now() {
+        Bytes made(piece);
+        la_ssize_t told = archive_read_data(archive_, made.data(), made.size());
+
+        if (told < 0 && format_ == Format::sevenzip && !given_ && !draining_ && !failed_ && !abandoned_.load()) {
+            const std::uint64_t current = read_ - 1;
+
+            archive_read_free(std::exchange(archive_, nullptr));
+            at_ = 0;
+            read_ = 0;
+            draining_ = true;
+            start_now();
+            reach_now(current);
+            told = archive_read_data(archive_, made.data(), made.size());
+        }
+
+        if (told < 0) fail_now();
+
+        given_ = true;
+
+        if (told == 0) return std::nullopt;
+
+        made.resize(static_cast<std::size_t>(told));
+
+        return made;
+    }
+
+private:
+    // libarchive's reader set up for this format alone and opened at the start of the file, through
+    // the callbacks below.
+    void start_now() {
         archive_ = archive_read_new();
 
         if (archive_ == nullptr) throw Trouble{Kind::other, "libarchive: no memory for a reader.", where_.text()};
@@ -612,64 +695,23 @@ public:
         opened_ = true;
     }
 
-    // The table, the archive opened.
-    [[nodiscard]] std::shared_ptr<const Read> list_now(Loop& on) {
-        open_now(on);
-
-        auto made = std::make_shared<Read>();
-
-        made->format = format_;
-        made->where = where_;
-        made->password = password_;
-        made->keys = keys_;
-        made->names_hidden = names_hidden_;
-
-        if (encrypted_) made->encryption = Encryption::aes256;
+    // The bytes left of the current member read through, for no one.
+    void drain_now() {
+        const void* some = nullptr;
+        std::size_t much = 0;
+        la_int64_t from = 0;
 
         for (;;) {
-            archive_entry* entry = header_now();
+            if (abandoned_.load()) throw Trouble{Kind::other, "The reading was given up.", where_.text()};
 
-            if (entry == nullptr) break;
+            const int told = archive_read_data_block(archive_, &some, &much, &from);
 
-            std::optional<Member> one = member_of(entry, password_.has_value() && (format_ == Format::zip || format_ == Format::sevenzip));
+            if (told == ARCHIVE_EOF) return;
 
-            if (archive_entry_is_encrypted(entry) != 0) made->encryption = Encryption::aes256;
-
-            if (!one) continue;
-
-            if (made->members.size() >= members_most) throw Trouble{Kind::malformed, "The archive holds too many members.", where_.text()};
-
-            made->members.push_back(std::move(*one));
-            made->ordinals.push_back(read_ - 1);
-        }
-
-        if (format_ == Format::zip) note_packed(on, *made);
-
-        return made;
-    }
-
-    // The header at `ordinal` reached.
-    void reach_now(std::uint64_t ordinal) {
-        while (read_ <= ordinal) {
-            if (header_now() == nullptr) throw Trouble{Kind::malformed, "The archive changed since it was listed.", where_.text()};
+            if (told != ARCHIVE_OK && told != ARCHIVE_WARN) fail_now();
         }
     }
 
-    // The next bytes of the current member.
-    [[nodiscard]] std::optional<Bytes> more_now() {
-        Bytes made(piece);
-        const la_ssize_t told = archive_read_data(archive_, made.data(), made.size());
-
-        if (told < 0) fail_now();
-
-        if (told == 0) return std::nullopt;
-
-        made.resize(static_cast<std::size_t>(told));
-
-        return made;
-    }
-
-private:
     // The packed sizes of a zip's members, which libarchive does not tell, from its central
     // directory: given only when the directory holds as many members as libarchive read, each of
     // the size libarchive found, else left unknown (0) for all. The directory tells how the members
@@ -707,6 +749,7 @@ private:
         if (told != ARCHIVE_OK && told != ARCHIVE_WARN) fail_now();
 
         ++read_;
+        given_ = false;
 
         return entry;
     }
@@ -810,6 +853,8 @@ private:
     std::exception_ptr failed_;
     bool asked_ = false;
     bool opened_ = false;
+    bool given_ = false;
+    bool draining_ = false;
     bool encrypted_ = false;
     bool names_hidden_ = false;
     std::atomic<bool> abandoned_{false};
