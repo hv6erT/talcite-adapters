@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -51,9 +52,11 @@ private:
     std::byte window_{0};
 };
 
-class Sealing {
+class Composing {
 public:
-    Sealing(fs::File into, archive::Lock lock);
+    using Packer = std::function<Bytes(const Bytes&)>;
+
+    Composing(fs::File into, std::optional<archive::Lock> lock, Packer packer);
 
     void begin(const archive::Member& member, const std::string& name);
 
@@ -73,14 +76,19 @@ private:
         std::uint32_t attributes = 0;
     };
 
-    void encrypt(Loop& on, Bytes some, bool last);
+    void add(Loop& on, Bytes some, bool last);
 
     void put(Loop& on, Bytes some);
 
     [[nodiscard]] Bytes header() const;
 
+    [[nodiscard]] Bytes packed(Loop& on, Bytes whole);
+
+    [[nodiscard]] Bytes hidden(Loop& on, Bytes whole);
+
     fs::File into_;
-    bool names_;
+    Packer packer_;
+    bool names_ = false;
     Bytes salt_;
     std::unique_ptr<aes::Aes256> key_;
     Bytes start_;

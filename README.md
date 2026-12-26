@@ -53,10 +53,12 @@ All other functions are in the namespace `talcite::adapters`. Notes:
   its own readers. A password is kept only in memory and wiped with the table it opened. Zip is
   encrypted and decrypted by libarchive (AES-256 and the old way). Encrypted 7z, which libarchive
   neither reads nor writes, is handled here: read, libarchive gets the plain archive it was made
-  from, decrypted as it is read and never written down; written, libarchive packs one stream of
-  LZMA2 and the encrypted archive around it is made here, with the names hidden when asked. Its key
-  needs SHA-256 (the system's, or tal's own by TAL_OWN_SUMS); without it no password for 7z is
-  known. An encrypted RAR is denied as locked.
+  from, decrypted as it is read and never written down. Every 7z is written here, with a password or
+  without: libarchive packs one stream of LZMA2 and the archive around it goes straight into the
+  file, with no temporary file, the names hidden when asked. Its key needs SHA-256 (the system's, or
+  tal's own by TAL_OWN_SUMS); without it no password for 7z is known. An encrypted RAR is denied as
+  locked. 7z and tar.xz are packed on as many threads as there are cores, in no more than a quarter
+  of the memory of the computer (about 160 MB a thread).
 - The tags reader handles MP3 (ID3v1, ID3v2.2 to 2.4, APE), FLAC, Ogg Vorbis, Opus, FLAC in Ogg,
   MP4 and QuickTime (m4a, m4b, mp4, mov), WavPack, Monkey's Audio and Musepack. It only reads;
   WAV, AIFF, WMA, Matroska and raw AAC are not supported.

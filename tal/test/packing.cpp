@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <exception>
 #include <memory>
 #include <mutex>
@@ -694,6 +695,66 @@ TRIAL("libarchive: 7z and tar.xz written anew through tal, tal's own archives re
     }
 }
 
+// A 7z of what takes no stream (nothing at all, a folder, empty files), one whose many names are
+// packed with it, and archives long enough to be packed in parts, on as many threads as there are:
+// each read back whole.
+TRIAL("libarchive: a 7z of nothing, of many names, and long archives packed in parts") {
+    tal::Loop loop;
+    auto memory = std::make_shared<tal::fs::Memory>();
+
+    tal::wait(loop, memory->make(Path{"/home"}));
+    pack(loop, memory, Path{"/home/nothing.7z"}, Format::sevenzip, {});
+    pack(loop, memory, Path{"/home/hollow.7z"}, Format::sevenzip, {Given{folder_named("Zażółć"), {}, {}}, Given{file_named("Zażółć/pusty.txt", 0), {}, {}}});
+
+    SAME(tal::wait(loop, memory->look(Path{"/home/nothing.7z"}))->size, std::uint64_t{32});
+    OUGHT(opened(loop, memory, Path{"/home/nothing.7z"}).members().empty());
+    SAME(opened(loop, memory, Path{"/home/hollow.7z"}).members().size(), std::size_t{2});
+    SAME(text_of(loop, opened(loop, memory, Path{"/home/hollow.7z"}), "Zażółć/pusty.txt"), std::string{});
+
+    std::vector<Given> many;
+
+    for (int at = 0; at < 400; ++at) many.push_back(Given{file_named("a folder of a long name/a file of a long name " + std::to_string(at) + ".txt", 1), tal::bytes("x"), {}});
+
+    pack(loop, memory, Path{"/home/many.7z"}, Format::sevenzip, std::move(many));
+
+    // The names alone take two bytes a letter, 60 000 of them.
+    OUGHT(tal::wait(loop, memory->look(Path{"/home/many.7z"}))->size < 10000);
+    SAME(text_of(loop, opened(loop, memory, Path{"/home/many.7z"}), "a folder of a long name/a file of a long name 399.txt"), std::string{"x"});
+
+    Bytes tide(std::size_t{60} << 20);
+    const Bytes wave = noise(1009);
+
+    for (std::size_t at = 0; at < tide.size(); ++at) tide[at] = at % 4096 == 0 ? static_cast<std::byte>(at >> 12) : wave[at % wave.size()];
+
+    for (const auto& [format, name] : std::vector<std::pair<Format, const char*>>{{Format::sevenzip, "/home/tide.7z"}, {Format::tar_xz, "/home/tide.tar.xz"}}) {
+        pack(loop, memory, Path{name}, format, {Given{file_named("start.txt", 5), tal::bytes("start"), {}}, Given{file_named("tide.bin", tide.size()), tide, std::vector<std::size_t>(60, std::size_t{1} << 20)}});
+
+        const Archive archive = opened(loop, memory, Path{name});
+
+        OUGHT(tal::wait(loop, archive.read(archive.found(Path{"tide.bin"}).value())) == tide);
+        SAME(text_of(loop, archive, "start.txt"), std::string{"start"});
+    }
+}
+
+#ifndef _WIN32
+// A 7z is packed straight into its file: with nowhere for temporary files it is packed all the same.
+TRIAL("libarchive: a 7z packed without a temporary file") {
+    tal::Loop loop;
+    auto memory = std::make_shared<tal::fs::Memory>();
+    const char* was = std::getenv("TMPDIR");
+    const std::optional<std::string> kept = was != nullptr ? std::optional<std::string>{was} : std::nullopt;
+
+    tal::wait(loop, memory->make(Path{"/home"}));
+    (void)setenv("TMPDIR", "/nowhere/at/all", 1);
+    pack(loop, memory, Path{"/home/a.7z"}, Format::sevenzip, {Given{file_named("a.txt", 6), tal::bytes("Poirot"), {}}});
+
+    if (kept) (void)setenv("TMPDIR", kept->c_str(), 1);
+    else (void)unsetenv("TMPDIR");
+
+    SAME(text_of(loop, opened(loop, memory, Path{"/home/a.7z"}), "a.txt"), std::string{"Poirot"});
+}
+#endif
+
 // A listing given up (an archive left before it was listed) while its file stopped answering: the
 // loop goes on at once, not once the file answers; the listing reads nothing more after that, and
 // the file is let go.
@@ -720,21 +781,25 @@ TRIAL("libarchive: a listing given up holds up no loop") {
 }
 
 // A packing given up while the file it writes into stopped answering: the loop goes on at once,
-// libarchive writes nothing more (not even the end it writes when freed), and the file is let go.
+// libarchive writes nothing more (not even the end it writes when freed), and the file is let go. A
+// 7z, whose bytes come late, is given up while it packs, and writes nothing at all.
 TRIAL("libarchive: a packing given up holds up no loop") {
     tal::Loop loop;
-    const std::size_t size = 1024 * 1024;
-    const auto gate = std::make_shared<Gate>();
-    const auto begun = std::make_shared<std::atomic<int>>(0);
-    const auto gone = std::make_shared<std::atomic<bool>>(false);
-    tal::fs::File into{std::make_shared<Stalled>(Bytes{}, gate, begun, gone)};
-    Giving giving{{Given{file_named("noise.bin", size), noise(size), {}}}};
 
-    OUGHT(given_up(loop, tal::adapters::libarchive::archiving()->packed(std::move(into), Format::tar_gzip, giving, std::nullopt)));
-    OUGHT(!gate->open());
+    for (const Format format : {Format::tar_gzip, Format::sevenzip}) {
+        const std::size_t size = std::size_t{format == Format::sevenzip ? 20U : 1U} << 20;
+        Giving giving{{Given{file_named("noise.bin", size), noise(size), std::vector<std::size_t>(20, std::size_t{1} << 20)}}};
+        const auto gate = std::make_shared<Gate>();
+        const auto begun = std::make_shared<std::atomic<int>>(0);
+        const auto gone = std::make_shared<std::atomic<bool>>(false);
+        tal::fs::File into{std::make_shared<Stalled>(Bytes{}, gate, begun, gone)};
 
-    gate->open_now();
+        OUGHT(given_up(loop, tal::adapters::libarchive::archiving()->packed(std::move(into), format, giving, std::nullopt)));
+        OUGHT(!gate->open());
 
-    OUGHT(set_soon(loop, *gone));
-    SAME(begun->load(), 1);
+        gate->open_now();
+
+        OUGHT(set_soon(loop, *gone));
+        OUGHT(begun->load() <= 1);
+    }
 }

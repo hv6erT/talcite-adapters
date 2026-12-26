@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <exception>
 #include <functional>
@@ -31,6 +32,18 @@
 
 #include "sevenzip.hpp"
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
 // All knowledge of libarchive is in this file: the adapter lists, unpacks and packs archives for
 // tal's port `Archiving`, and tal does the rest (names laid out safely, links and unsafe names
 // refused, sizes checked against what the table said, the room measured before extracting).
@@ -49,7 +62,11 @@
 // library) counts as missing: nothing here starts programs.
 //
 // A 7z is encrypted and decrypted beside libarchive, which knows no way to do it (`sevenzip.hpp`):
-// read, it gets the plain archive an encrypted one was made from; written, it only packs.
+// read, it gets the plain archive an encrypted one was made from; written, it only packs, and the
+// archive is made there with a password or without one.
+//
+// What xz packs (a 7z and a tar.xz) is packed on many threads (`packing_threads`), a part of the
+// stream on each.
 namespace tal::adapters::libarchive {
 
 namespace {
@@ -301,9 +318,8 @@ struct Read final : archive::Listed {
     }
 }
 
-// Whether what a 7z is encrypted from can be packed in this process: bare, through xz from its
-// library.
-[[nodiscard]] bool sealable() {
+// Whether what a 7z holds can be packed in this process: bare, through xz from its library.
+[[nodiscard]] bool packable() {
     struct archive* probe = archive_write_new();
     const bool made = archive_write_set_format_raw(probe) == ARCHIVE_OK && archive_write_add_filter_xz(probe) == ARCHIVE_OK;
 
@@ -312,8 +328,8 @@ struct Read final : archive::Listed {
     return made;
 }
 
-// Whether libarchive writes `format` in this process: zip, 7z, and tar plain or through gzip or xz
-// from their libraries.
+// Whether `format` is written in this process: zip, 7z, and tar plain or through gzip or xz from
+// their libraries.
 [[nodiscard]] bool writable(Format format) {
     struct archive* probe = archive_write_new();
     int told = ARCHIVE_FATAL;
@@ -323,13 +339,78 @@ struct Read final : archive::Listed {
     case Format::tar: told = archive_write_set_format_pax_restricted(probe); break;
     case Format::tar_gzip: told = archive_write_add_filter_gzip(probe); break;
     case Format::tar_xz: told = archive_write_add_filter_xz(probe); break;
-    case Format::sevenzip: told = archive_write_set_format_7zip(probe); break;
+    case Format::sevenzip: told = packable() ? ARCHIVE_OK : ARCHIVE_FATAL; break;
     default: break;
     }
 
     archive_write_free(probe);
 
     return told == ARCHIVE_OK;
+}
+
+// The bytes of memory the computer has, or none when the system does not tell.
+[[nodiscard]] std::uint64_t memory_there() {
+#ifdef _WIN32
+    MEMORYSTATUSEX told{};
+
+    told.dwLength = sizeof told;
+
+    return GlobalMemoryStatusEx(&told) != 0 ? told.ullTotalPhys : 0;
+#else
+    const long pages = sysconf(_SC_PHYS_PAGES);
+    const long size = sysconf(_SC_PAGESIZE);
+
+    return pages > 0 && size > 0 ? static_cast<std::uint64_t>(pages) * static_cast<std::uint64_t>(size) : 0;
+#endif
+}
+
+// How many threads xz packs on: one for each core, but together in no more than a quarter of the
+// memory, a thread taking its window, its tables and the part of the stream it packs.
+[[nodiscard]] unsigned packing_threads() {
+    constexpr std::uint64_t taken = std::uint64_t{160} << 20;
+    static const auto made = static_cast<unsigned>(std::clamp<std::uint64_t>(memory_there() / 4 / taken, 1, std::max(1U, std::thread::hardware_concurrency())));
+
+    return made;
+}
+
+// Adds the filter of xz to the writer `archive`, packing on `threads` threads; what libarchive says
+// of it.
+[[nodiscard]] int pack_by_xz(struct archive* archive, unsigned threads) {
+    const int told = archive_write_add_filter_xz(archive);
+
+    return told == ARCHIVE_OK ? archive_write_set_filter_option(archive, "xz", "threads", std::to_string(threads).c_str()) : told;
+}
+
+// `whole` packed at once into an .xz, for what is short enough to be held.
+[[nodiscard]] Bytes packed_whole(const Bytes& whole) {
+    Bytes made;
+    struct archive* writer = archive_write_new();
+    archive_entry* entry = archive_entry_new();
+    const auto keep = [](struct archive*, void* into, const void* from, size_t much) -> la_ssize_t {
+        auto& held = *static_cast<Bytes*>(into);
+        const std::size_t at = held.size();
+
+        held.resize(at + much);
+        std::memcpy(held.data() + at, from, much);
+
+        return static_cast<la_ssize_t>(much);
+    };
+    bool good = writer != nullptr && entry != nullptr;
+
+    if (good) {
+        archive_entry_set_pathname(entry, "stream");
+        archive_entry_set_filetype(entry, AE_IFREG);
+        good = archive_write_set_format_raw(writer) == ARCHIVE_OK && pack_by_xz(writer, 1) == ARCHIVE_OK && archive_write_set_bytes_in_last_block(writer, 1) == ARCHIVE_OK &&
+               archive_write_open2(writer, &made, nullptr, keep, nullptr, nullptr) == ARCHIVE_OK && archive_write_header(writer, entry) == ARCHIVE_OK &&
+               archive_write_data(writer, whole.data(), whole.size()) == static_cast<la_ssize_t>(whole.size()) && archive_write_close(writer) == ARCHIVE_OK;
+    }
+
+    archive_entry_free(entry);
+    archive_write_free(writer);
+
+    if (!good) throw Trouble{Kind::other, "libarchive: the header of the archive cannot be packed."};
+
+    return made;
 }
 
 // The names libarchive gives its ways to encrypt a zip.
@@ -822,9 +903,14 @@ class Writer {
 public:
     Writer(fs::File into, Format format, std::optional<Lock> lock) : into_(std::move(into)), format_(format), lock_(std::move(lock)) {}
 
-    // libarchive's writer freed and the password wiped; an archive not finished stays unfinished.
+    // libarchive's writer freed and the password wiped; an archive not finished stays unfinished:
+    // told that it failed, the writer does not pack to the end what it holds.
     ~Writer() {
-        if (archive_ != nullptr) archive_write_free(archive_);
+        if (archive_ != nullptr) {
+            if (!finished_) (void)archive_write_fail(archive_);
+
+            archive_write_free(archive_);
+        }
 
         if (lock_) crypto::wipe(lock_->password);
     }
@@ -832,14 +918,13 @@ public:
     Writer(const Writer&) = delete;
     Writer& operator=(const Writer&) = delete;
 
-    // Given up: every write into the file from now on fails at once, so that libarchive, which
-    // ends an archive when its writer is freed (a 7z writes its streams only then), does not write
-    // it out for no one.
+    // Given up: every write into the file from now on fails at once, and what is still to be packed
+    // is not taken.
     void abandon() { abandoned_.store(true); }
 
-    // libarchive's writer set up for the format (zip deflated and encrypted by the lock, 7z through
-    // LZMA2, tar as pax) and opened on the file; for a 7z encrypted by the lock, set up to pack
-    // alone, into what is encrypted (`sevenzip::Sealing`), and opened by the first byte there is.
+    // libarchive's writer set up for the format (zip deflated and encrypted by the lock, tar as
+    // pax) and opened on the file; for a 7z set up to pack alone, into the archive made around it
+    // (`sevenzip::Composing`), and opened by the first byte there is.
     void open_now(Loop& on) {
         loop_ = &on;
         archive_ = archive_write_new();
@@ -848,11 +933,11 @@ public:
 
         int told = ARCHIVE_OK;
 
-        if (lock_ && format_ == Format::sevenzip) {
-            sealing_ = std::make_unique<sevenzip::Sealing>(into_, *lock_);
+        if (format_ == Format::sevenzip) {
+            composing_ = std::make_unique<sevenzip::Composing>(into_, lock_, packed_whole);
             told = archive_write_set_format_raw(archive_);
 
-            if (told == ARCHIVE_OK) told = archive_write_add_filter_xz(archive_);
+            if (told == ARCHIVE_OK) told = pack_by_xz(archive_, packing_threads());
 
             if (told != ARCHIVE_OK) fail_now();
 
@@ -870,12 +955,6 @@ public:
             if (told == ARCHIVE_OK && lock_) told = archive_write_set_passphrase(archive_, lock_->password.c_str());
 
             break;
-        case Format::sevenzip:
-            told = archive_write_set_format_7zip(archive_);
-
-            if (told == ARCHIVE_OK) told = archive_write_set_format_option(archive_, "7zip", "compression", "lzma2");
-
-            break;
         case Format::tar: told = archive_write_set_format_pax_restricted(archive_); break;
         case Format::tar_gzip:
             told = archive_write_set_format_pax_restricted(archive_);
@@ -886,7 +965,7 @@ public:
         case Format::tar_xz:
             told = archive_write_set_format_pax_restricted(archive_);
 
-            if (told == ARCHIVE_OK) told = archive_write_add_filter_xz(archive_);
+            if (told == ARCHIVE_OK) told = pack_by_xz(archive_, packing_threads());
 
             break;
         default: throw Trouble{Kind::unsupported, "libarchive writes no archives of this format."};
@@ -913,8 +992,8 @@ public:
         named_ = name;
         left_ = folder ? 0 : member.size;
 
-        if (sealing_ != nullptr) {
-            sealing_->begin(member, name);
+        if (composing_ != nullptr) {
+            composing_->begin(member, name);
 
             return;
         }
@@ -942,12 +1021,15 @@ public:
         if (told != ARCHIVE_OK) fail_now();
     }
 
-    // `some` written into the current member, no more than it said it holds.
+    // `some` written into the current member, no more than it said it holds; nothing more is packed
+    // once the writing was given up.
     void write_now(const Bytes& some) {
+        if (abandoned_.load()) throw Trouble{Kind::other, "The writing was given up."};
+
         if (some.size() > left_) throw Trouble{Kind::malformed, "A member to pack is longer than it said: " + named_ + "."};
 
-        if (sealing_ != nullptr) {
-            sealing_->count(some);
+        if (composing_ != nullptr) {
+            composing_->count(some);
 
             if (!begun_ && !some.empty()) begin_stream();
         }
@@ -959,15 +1041,15 @@ public:
         left_ -= some.size();
     }
 
-    // The last member checked whole, the archive ended (a 7z writes its streams only now) and
-    // the file flushed.
+    // The last member checked whole, the archive ended and the file flushed.
     void finish_now(Loop& on) {
         check_whole();
 
-        if (sealing_ != nullptr) {
+        if (composing_ != nullptr) {
             if (begun_ && archive_write_close(archive_) != ARCHIVE_OK) fail_now();
 
-            sealing_->finish(on);
+            composing_->finish(on);
+            finished_ = true;
 
             return;
         }
@@ -975,6 +1057,7 @@ public:
         if (archive_write_close(archive_) != ARCHIVE_OK) fail_now();
 
         tal::wait(on, into_.flush());
+        finished_ = true;
     }
 
 private:
@@ -986,7 +1069,7 @@ private:
         if (archive_write_open2(archive_, this, nullptr, &Writer::write, nullptr, nullptr) != ARCHIVE_OK) fail_now();
     }
 
-    // The one stream all the files of an encrypted 7z are packed into begun.
+    // The one stream all the files of a 7z are packed into begun.
     void begin_stream() {
         begin_now();
 
@@ -1034,8 +1117,8 @@ private:
         try {
             const auto* from = static_cast<const std::byte*>(buffer);
 
-            if (self.sealing_ != nullptr) {
-                self.sealing_->feed(*self.loop_, std::span<const std::byte>{from, length});
+            if (self.composing_ != nullptr) {
+                self.composing_->feed(*self.loop_, std::span<const std::byte>{from, length});
 
                 return static_cast<la_ssize_t>(length);
             }
@@ -1060,8 +1143,9 @@ private:
     std::uint64_t at_ = 0;
     std::uint64_t left_ = 0;
     std::string named_;
-    std::unique_ptr<sevenzip::Sealing> sealing_;
+    std::unique_ptr<sevenzip::Composing> composing_;
     bool begun_ = false;
+    bool finished_ = false;
     std::exception_ptr failed_;
     std::atomic<bool> abandoned_{false};
 };
@@ -1121,7 +1205,7 @@ public:
             if (writes(Format::zip) && encryptable(one)) encrypts_.push_back(one);
         }
 
-        seals_ = sums_ && writes(Format::sevenzip) && sealable();
+        seals_ = sums_ && writes(Format::sevenzip);
     }
 
     // libarchive and its version.

@@ -14,9 +14,11 @@
 
 #include "lzma.hpp"
 
-// Encrypted 7z archives, which libarchive neither reads nor writes. The format keeps, after a start
-// of 32 bytes, the packed streams, then a header that tells of them and names the files; the header
-// may itself be packed and encrypted, and stand as one more stream told of by a small header.
+// 7z archives: encrypted ones read, which libarchive cannot do, and all of them written, for its
+// own writer knows no encryption and leaves the packed files in a temporary file of the system
+// until the last of them, needing as much room again. The format keeps, after a start of 32 bytes,
+// the packed streams, then a header that tells of them and names the files; the header may itself
+// be packed and encrypted, and stand as one more stream told of by a small header.
 //
 // Read, an encrypted archive is shown to libarchive as the plain one it was made from (`unsealed`):
 // its header, decrypted and unpacked here, with the encryption taken out of the ways its folders
@@ -24,8 +26,8 @@
 // An archive without encryption, or one this file cannot make out, goes to libarchive untouched.
 //
 // Written, libarchive packs the files into one stream (LZMA2 in an .xz, whose wrapping goes here,
-// `Unwrapping`), and the archive around it is made here (`Sealing`): libarchive's own writer of 7z
-// would leave the packed files in a temporary file on the disk before a byte could be encrypted.
+// `Unwrapping`), and the archive around it is made here (`Composing`), its bytes going into the
+// file as they come, encrypted or plain.
 //
 // The key comes from the password by SHA-256 repeated 2^19 times, as 7-Zip makes it, and the
 // encryption is AES-256 in a chain of blocks (`aes.hpp`). Nothing checks the password itself: a
@@ -990,6 +992,17 @@ void unseal(Folder& folder, std::size_t first, Streams& streams, std::vector<std
     co_return made;
 }
 
+// The header that tells of `streams`, which hold a header packed or encrypted.
+[[nodiscard]] Bytes telling(const Streams& streams) {
+    Writing made;
+
+    made.byte(packed_header);
+    write_streams(made, streams);
+    made.byte(ending);
+
+    return made.made();
+}
+
 // The attributes of a file or folder with the rights `rights`: Windows' own, and those of Unix
 // above them, as 7-Zip keeps both.
 [[nodiscard]] std::uint32_t attributes_of(bool folder, std::uint16_t rights) { return (folder ? 0x10U : 0x20U) | 0x8000U | ((folder ? 0040000U : 0100000U) | rights) << 16; }
@@ -1114,15 +1127,21 @@ void Unwrapping::take(Bytes& into) {
     }
 }
 
-// A new 7z written into `into`, encrypted by `lock`: a key made from its password with a salt of
-// its own, the password wiped.
-Sealing::Sealing(fs::File into, archive::Lock lock) : into_(std::move(into)), names_(lock.names), salt_(crypto::random(aes::block)), key_(key_of(lock.password, salt_, cycles_written)), start_(crypto::random(aes::block)) {
-    crypto::wipe(lock.password);
+// A new 7z written into `into`; with a `lock` encrypted by a key made from its password with a salt
+// of its own, the password wiped. `packer` packs a header whole into an .xz.
+Composing::Composing(fs::File into, std::optional<archive::Lock> lock, Packer packer) : into_(std::move(into)), packer_(std::move(packer)) {
+    if (!lock) return;
+
+    names_ = lock->names;
+    salt_ = crypto::random(aes::block);
+    key_ = key_of(lock->password, salt_, cycles_written);
+    start_ = crypto::random(aes::block);
+    crypto::wipe(lock->password);
     std::copy(start_.begin(), start_.end(), before_.begin());
 }
 
 // The next file or folder, `member` under `name`; what a file holds follows (`count`).
-void Sealing::begin(const archive::Member& member, const std::string& name) {
+void Composing::begin(const archive::Member& member, const std::string& name) {
     Stored one;
 
     one.name = name;
@@ -1140,62 +1159,104 @@ void Sealing::begin(const archive::Member& member, const std::string& name) {
 }
 
 // The bytes `plain` of the file begun last, which go to be packed: counted and summed.
-void Sealing::count(std::span<const std::byte> plain) {
+void Composing::count(std::span<const std::byte> plain) {
     stored_.back().size += plain.size();
     stored_.back().sum = crc32(stored_.back().sum, plain);
 }
 
-// `packed`, the next bytes of the .xz the files are packed into, encrypted into the archive.
-void Sealing::feed(Loop& on, std::span<const std::byte> packed) { encrypt(on, unwrapping_.feed(packed), false); }
+// `packed`, the next bytes of the .xz the files are packed into, added to the archive.
+void Composing::feed(Loop& on, std::span<const std::byte> packed) { add(on, unwrapping_.feed(packed), false); }
 
-// The archive ended: the stream of the files closed, the header after it (encrypted as one more
-// stream when the names are hidden), and the start, which stood empty until now.
-void Sealing::finish(Loop& on) {
-    if (compressed_ > 0) encrypt(on, Bytes(1), true);
+// The archive ended: the stream of the files closed, the header after it (`hidden` when the names
+// are, `packed` in an archive without encryption), and the start, which stood empty until now. An
+// archive of nothing is its start alone.
+void Composing::finish(Loop& on) {
+    Bytes start = started(0, Bytes{});
 
-    Bytes last = header();
+    if (!stored_.empty()) {
+        if (compressed_ > 0) add(on, Bytes(1), true);
 
-    if (names_) {
-        Streams streams;
-        Folder folder;
-        Coder coder;
-        Bytes start = crypto::random(aes::block);
-        aes::Block before{};
+        Bytes last = header();
 
-        coder.way = bytes_of(way_aes);
-        coder.properties = sealed_as(salt_, start);
-        folder.coders.push_back(std::move(coder));
-        folder.packed.push_back(0);
-        folder.sizes.push_back(last.size());
-        folder.sum = crc32(0, last);
-        std::copy(start.begin(), start.end(), before.begin());
-        last.resize((last.size() + aes::block - 1) / aes::block * aes::block);
-        aes::encrypt_chain(*key_, before, last);
-        streams.at = at_ == 0 ? 0 : at_ - start_size;
-        streams.packed.push_back(last.size());
-        streams.folders.push_back(std::move(folder));
+        if (names_) last = hidden(on, std::move(last));
+        else if (key_ == nullptr) last = packed(on, std::move(last));
+
+        start = started(at_ == 0 ? 0 : at_ - start_size, last);
         put(on, std::move(last));
-
-        Writing told;
-
-        told.byte(packed_header);
-        write_streams(told, streams);
-        told.byte(ending);
-        last = told.made();
     }
 
-    const std::uint64_t offset = at_ == 0 ? 0 : at_ - start_size;
-    Bytes start = started(offset, last);
-
-    put(on, std::move(last));
     tal::wait(on, into_.write(0, std::move(start)));
     tal::wait(on, into_.flush());
 }
 
-// `some` of the stream of the files encrypted by whole blocks, what is left over waiting for more,
-// or, at the end (`last`), filled up with zeros.
-void Sealing::encrypt(Loop& on, Bytes some, bool last) {
+// The header `whole` packed into one more stream of the archive, and the small header that tells of
+// it, as 7-Zip does: a header of many files is long. One that packing does not make shorter stays.
+Bytes Composing::packed(Loop& on, Bytes whole) {
+    Unwrapping unwrapping;
+    Bytes stream = unwrapping.feed(packer_(whole));
+
+    stream.push_back(std::byte{0});
+
+    Streams streams;
+    Folder folder;
+    Coder coder;
+
+    coder.way = bytes_of(way_lzma2);
+    coder.properties.push_back(unwrapping.window());
+    folder.coders.push_back(std::move(coder));
+    folder.packed.push_back(0);
+    folder.sizes.push_back(whole.size());
+    folder.sum = crc32(0, whole);
+    streams.at = at_ == 0 ? 0 : at_ - start_size;
+    streams.packed.push_back(stream.size());
+    streams.folders.push_back(std::move(folder));
+
+    Bytes told = telling(streams);
+
+    if (stream.size() + told.size() >= whole.size()) return whole;
+
+    put(on, std::move(stream));
+
+    return told;
+}
+
+// The header `whole` encrypted into one more stream of the archive, and the small header that tells
+// of it.
+Bytes Composing::hidden(Loop& on, Bytes whole) {
+    Streams streams;
+    Folder folder;
+    Coder coder;
+    Bytes start = crypto::random(aes::block);
+    aes::Block before{};
+
+    coder.way = bytes_of(way_aes);
+    coder.properties = sealed_as(salt_, start);
+    folder.coders.push_back(std::move(coder));
+    folder.packed.push_back(0);
+    folder.sizes.push_back(whole.size());
+    folder.sum = crc32(0, whole);
+    std::copy(start.begin(), start.end(), before.begin());
+    whole.resize((whole.size() + aes::block - 1) / aes::block * aes::block);
+    aes::encrypt_chain(*key_, before, whole);
+    streams.at = at_ == 0 ? 0 : at_ - start_size;
+    streams.packed.push_back(whole.size());
+    streams.folders.push_back(std::move(folder));
+    put(on, std::move(whole));
+
+    return telling(streams);
+}
+
+// `some` of the stream of the files put into the archive; with a key encrypted by whole blocks,
+// what is left over waiting for more, or, at the end (`last`), filled up with zeros.
+void Composing::add(Loop& on, Bytes some, bool last) {
     compressed_ += some.size();
+
+    if (key_ == nullptr) {
+        if (!some.empty()) put(on, std::move(some));
+
+        return;
+    }
+
     waiting_.insert(waiting_.end(), some.begin(), some.end());
 
     if (last) waiting_.resize((waiting_.size() + aes::block - 1) / aes::block * aes::block);
@@ -1212,7 +1273,7 @@ void Sealing::encrypt(Loop& on, Bytes some, bool last) {
 }
 
 // `some` written after what the archive holds, room for its start left before the first of it.
-void Sealing::put(Loop& on, Bytes some) {
+void Composing::put(Loop& on, Bytes some) {
     if (at_ == 0) {
         tal::wait(on, into_.write(0, Bytes(start_size)));
         at_ = start_size;
@@ -1224,10 +1285,10 @@ void Sealing::put(Loop& on, Bytes some) {
     at_ += much;
 }
 
-// The header of the archive: the one stream of the files that hold anything, packed by LZMA2 and
-// encrypted, how it splits into them with their sums, and every file and folder by its name, its
-// time and its attributes.
-Bytes Sealing::header() const {
+// The header of the archive: the one stream of the files that hold anything, packed by LZMA2 and,
+// with a key, encrypted, how it splits into them with their sums, and every file and folder by its
+// name, its time and its attributes.
+Bytes Composing::header() const {
     Writing made;
     std::vector<const Stored*> held;
 
@@ -1240,22 +1301,30 @@ Bytes Sealing::header() const {
         Streams streams;
         Folder folder;
         Coder unpacking;
-        Coder decrypting;
         std::uint64_t whole = 0;
 
         for (const Stored* one : held) whole += one->size;
 
         unpacking.way = bytes_of(way_lzma2);
         unpacking.properties.push_back(unwrapping_.window());
-        decrypting.way = bytes_of(way_aes);
-        decrypting.properties = sealed_as(salt_, start_);
         folder.coders.push_back(std::move(unpacking));
-        folder.coders.push_back(std::move(decrypting));
-        folder.bonds.push_back(Bond{0, 1});
-        folder.packed.push_back(1);
         folder.sizes.push_back(whole);
-        folder.sizes.push_back(compressed_);
-        streams.packed.push_back((compressed_ + aes::block - 1) / aes::block * aes::block);
+
+        if (key_ == nullptr) {
+            folder.packed.push_back(0);
+            streams.packed.push_back(compressed_);
+        } else {
+            Coder decrypting;
+
+            decrypting.way = bytes_of(way_aes);
+            decrypting.properties = sealed_as(salt_, start_);
+            folder.coders.push_back(std::move(decrypting));
+            folder.bonds.push_back(Bond{0, 1});
+            folder.packed.push_back(1);
+            folder.sizes.push_back(compressed_);
+            streams.packed.push_back((compressed_ + aes::block - 1) / aes::block * aes::block);
+        }
+
         streams.folders.push_back(std::move(folder));
         made.byte(main_streams);
         write_streams(made, streams);
