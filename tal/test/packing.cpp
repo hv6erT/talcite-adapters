@@ -398,6 +398,33 @@ TRIAL("libarchive: zip, 7z, tar, tar.gz and tar.xz written and read back") {
     }
 }
 
+// Pictures that are packed by their own format go into a zip as they are, whatever the case of their
+// ending, the rest through DEFLATE; all read back whole, by libarchive and by tal's own reader.
+TRIAL("libarchive: pictures stored in a zip, the rest packed") {
+    tal::Loop loop;
+    const auto memory = std::make_shared<tal::fs::Memory>();
+    const Bytes picture = noise(5000);
+    const std::string text(5000, 'a');
+
+    pack(loop, memory, Path{"/a.zip"}, Format::zip,
+         {Given{file_named("a.txt", text.size()), tal::bytes(text), {}}, Given{file_named("strony/1.JPG", picture.size()), picture, {100}}, Given{file_named("b.txt", text.size()), tal::bytes(text), {}},
+          Given{file_named("2.webp", picture.size()), picture, {}}, Given{file_named("jpg", text.size()), tal::bytes(text), {}}});
+
+    const Archive own = tal::wait(loop, tal::archive::opened(Path{"/a.zip"}, tal::Port<tal::fs::Files>{memory}, tal::Port<tal::archive::Archiving>{tal::archive::Archiving::builtin()}));
+    std::string methods;
+
+    for (const Member& one : own.members())
+        if (one.type == tal::fs::Type::file) methods += one.stored + " " + one.method + "\n";
+
+    SAME(methods, std::string{"a.txt Deflate\nstrony/1.JPG Store\nb.txt Deflate\n2.webp Store\njpg Deflate\n"});
+    SAME(tal::wait(loop, own.read(1)), picture);
+
+    const Archive archive = opened(loop, memory, Path{"/a.zip"});
+
+    SAME(tal::wait(loop, archive.read(archive.found(Path{"2.webp"}).value())), picture);
+    SAME(text_of(loop, archive, "b.txt"), text);
+}
+
 // The packer held to what it said: a member longer or shorter than its size, a link, a member
 // without a name, and a format the adapter does not write, all refused.
 TRIAL("libarchive: packing refuses members that are not what they said, links, formats it does not write") {

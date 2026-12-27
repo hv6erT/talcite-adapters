@@ -58,7 +58,8 @@ All other functions are in the namespace `talcite::adapters`. Notes:
   file, with no temporary file, the names hidden when asked. Its key needs SHA-256 (the system's, or
   tal's own by TAL_OWN_SUMS); without it no password for 7z is known. An encrypted RAR is denied as
   locked. 7z and tar.xz are packed on as many threads as there are cores, in no more than a quarter
-  of the memory of the computer (about 160 MB a thread).
+  of the memory of the computer (about 160 MB a thread). Pictures (JPEG, PNG, WebP, GIF and the
+  like) go into a zip as they are, since packing them again saves nothing.
 - The tags reader handles MP3 (ID3v1, ID3v2.2 to 2.4, APE), FLAC, Ogg Vorbis, Opus, FLAC in Ogg,
   MP4 and QuickTime (m4a, m4b, mp4, mov), WavPack, Monkey's Audio and Musepack. It only reads;
   WAV, AIFF, WMA, Matroska and raw AAC are not supported.

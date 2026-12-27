@@ -4,6 +4,7 @@
 #include <archive_entry.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -20,6 +21,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -415,6 +417,22 @@ struct Read final : archive::Listed {
 
 // The names libarchive gives its ways to encrypt a zip.
 [[nodiscard]] std::string encryption_option(Encryption one) { return one == Encryption::zipcrypto ? "zipcrypt" : "aes256"; }
+
+// Whether `name` is of a picture whose format packs it already: DEFLATE takes nothing off one, only
+// time.
+[[nodiscard]] bool packed_picture(std::string_view name) {
+    static constexpr std::array<std::string_view, 11> endings{"jpg", "jpeg", "jpe", "jfif", "png", "webp", "gif", "avif", "heic", "jxl", "jp2"};
+    const std::size_t dot = name.rfind('.');
+
+    if (dot == std::string_view::npos || name.size() - dot > 5) return false;
+
+    std::string ending{name.substr(dot + 1)};
+
+    for (char& one : ending)
+        if (one >= 'A' && one <= 'Z') one = static_cast<char>(one - 'A' + 'a');
+
+    return std::find(endings.begin(), endings.end(), ending) != endings.end();
+}
 
 // Whether libarchive writes a zip encrypted by `one` with the cryptography it was built with.
 [[nodiscard]] bool encryptable(Encryption one) {
@@ -1021,8 +1039,9 @@ public:
         begin_now();
     }
 
-    // The header of `member` written, the member before checked whole. A warning counts as a
-    // failure: a writer that cannot store a name warns and writes the member without it.
+    // The header of `member` written, the member before checked whole; a picture packed already goes
+    // into a zip as it is (`packed_picture`). A warning counts as a failure: a writer that cannot
+    // store a name warns and writes the member without it.
     void head_now(const Member& member) {
         check_whole();
 
@@ -1042,6 +1061,8 @@ public:
 
             return;
         }
+
+        if (format_ == Format::zip && (packed_picture(name) ? archive_write_zip_set_compression_store(archive_) : archive_write_zip_set_compression_deflate(archive_)) != ARCHIVE_OK) fail_now();
 
         archive_entry* entry = archive_entry_new();
 
