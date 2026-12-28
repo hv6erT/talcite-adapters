@@ -27,8 +27,6 @@
 //   skin role  - a string in that code, since a role is named where it is given
 //   file name  - the files of the adapters
 //
-// Code taken from other projects (`third_party/`) is neither checked nor looked in.
-//
 // Dotted forms that are neither a role nor a file are expressions (`kept_.clear`, `seen.size`),
 // not names: the library has no keyed documents to check them against.
 //
@@ -493,23 +491,15 @@ std::set<std::size_t> commented(std::string_view source) {
     return made;
 }
 
-// Whether the file lies in a `third_party` directory, that is, is code taken from another project.
-bool foreign(const stood::path& one) {
-    for (const auto& part : one)
-        if (part == "third_party") return true;
-
-    return false;
-}
-
 // The code of the sources, without comments. This file's own code stays out (see the note at
-// the top), and so does code taken from other projects.
+// the top).
 std::string gathered(const stood::path& from) {
     std::string whole;
 
     if (!stood::exists(from)) return whole;
 
     for (const auto& one : stood::recursive_directory_iterator{from})
-        if (one.is_regular_file() && coded(one.path()) && !foreign(one.path()) &&
+        if (one.is_regular_file() && coded(one.path()) &&
             one.path().filename() != "naming.cpp")
             whole += split(slurped(one.path())).code + '\n';
 
@@ -626,16 +616,16 @@ Named taken() {
 
     const stood::path lib{ADAPTERS_TALCITE_DIR};
 
-    if (lib.empty() || !stood::exists(lib / "talcite" / "include" / "talcite"))
+    if (lib.empty() || !stood::exists(lib / "tal" / "include" / "tal"))
         made.amiss.emplace_back("talcite not found - check ADAPTERS_TALCITE_DIR");
     else
-        made.code += gathered(lib / "talcite");
+        made.code += gathered(lib / "tal");
 
     return made;
 }
 
 // A qualified name either appears in the code as written, or its member lies in the body of the
-// class, its own or inherited: `Select::options` comes from `OptionsMixin`.
+// class, its own or inherited: `Page::caret` comes from `Node`.
 bool inherited(const Named& all, const std::string& owner, const std::string& stem, int deep) {
     if (deep > 4) return false;
 
@@ -680,8 +670,8 @@ bool cplusplus(std::string_view one, std::string& owner, std::string& stem) {
     return true;
 }
 
-// `talcite.frame`, `walk.cpp`: parts separated by dots, without the characters that would make a
-// pattern (`talcite.panel.name.*`) or a piece of code out of it.
+// `one.two`, `aes.cpp`: parts separated by dots, without the characters that would make a
+// pattern (`tal.panel.name.*`) or a piece of code out of it.
 bool dotted(std::string_view one) {
     if (one.empty() || one.find('.') == std::string_view::npos) return false;
 
@@ -717,7 +707,7 @@ std::vector<std::pair<std::string, stood::path>> sources() {
     std::vector<std::pair<std::string, stood::path>> made;
 
     for (const auto& one : stood::recursive_directory_iterator{root()})
-        if (one.is_regular_file() && coded(one.path()) && !foreign(one.path()))
+        if (one.is_regular_file() && coded(one.path()))
             made.emplace_back(one.path().lexically_relative(root()).generic_string(), one.path());
 
     std::sort(made.begin(), made.end());
@@ -735,7 +725,7 @@ std::string checked(const Named& all, std::string one) {
     if (dotted(one)) {
         if (filed(one)) return all.files.contains(one) ? "" : "no such file";
 
-        if (one.rfind("talcite.", 0) == 0)
+        if (one.rfind("tal.", 0) == 0)
             return present(all.code, '"' + one + '"') ? "" : "no such role in the code";
 
         return "";
