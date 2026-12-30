@@ -88,10 +88,15 @@ if(NOT TARGET tal-core)
 endif()
 
 option(ADAPTERS_LIBARCHIVE "Build the archive adapter for libarchive (zip, 7z, rar, tar and its filters)" OFF)
+option(ADAPTERS_LIBHEIF "Build the picture adapter for libheif (HEIC, AVIF)" OFF)
 option(ADAPTERS_TESTS "Build the adapter tests" OFF)
 
 if(ADAPTERS_LIBARCHIVE)
   add_subdirectory(tal/libarchive)
+endif()
+
+if(ADAPTERS_LIBHEIF)
+  add_subdirectory(tal/libheif)
 endif()
 
 if(ADAPTERS_TESTS)

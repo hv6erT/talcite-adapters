@@ -14,6 +14,7 @@ The functions are in the namespace `tal::adapters`.
 | Option | Target | Function | Provides | Platform |
 |---|---|---|---|---|
 | `ADAPTERS_LIBARCHIVE` | `tal-libarchive` | `libarchive::archiving()` | archives (`archive::Archiving`): reads zip, 7z, RAR, tar plain and through gzip, xz, bzip2 or zstd; writes zip, 7z, tar, tar.gz and tar.xz; passwords for reading and writing zip and 7z (7z beside libarchive, which knows no encryption of it; no RAR) | any, libarchive 3.4 or newer |
+| `ADAPTERS_LIBHEIF` | `tal-heif` | `libheif::decoding()`, `libheif::reads()` | pictures (`media::Decoding`): photos in HEIC and AVIF, as far as there are decoders of them | any, libheif 1.17 or newer |
 
 The libarchive adapter runs every open archive on a thread of its own, because libarchive pulls its
 bytes synchronously while tal's files give them through tasks; no pool thread waits on it. Only the
@@ -30,17 +31,31 @@ tar.xz are packed on as many threads as there are cores, in no more than a quart
 the computer (about 160 MB a thread). Pictures (JPEG, PNG, WebP, GIF and the like) go into a zip as
 they are, since packing them again saves nothing.
 
+The libheif adapter gives the photo of the file as RGBA, not turned: how it is to be turned is told
+by tal's metadata, which read the container's own turn. Where the thumbnail in the file is enough
+for what is wanted, it is decoded instead of the photo, a hundred times faster; the photo is decoded
+on several threads and reduced as it leaves the decoder, so 48 megapixels never lie in memory as
+RGBA. Photos over 256 megapixels are refused. HDR maps, depth and color profiles are left out, and
+of deeper samples the eight high bits are taken. Elsewhere than on Windows the system's libheif is
+opened when it is first asked for: a program starts without it, and `reads()` tells what it reads.
+Many a distribution packs the decoder of HEVC apart (`libheif-plugin-libde265` in Debian and Ubuntu,
+RPM Fusion for Fedora). On Windows libheif is linked in with its decoders. HEVC is covered by
+patents; whether a program that carries a decoder of it needs a licence is for its publisher to
+settle.
+
 ## Building
 
 Requirements: CMake 3.21 or newer, a C++20 compiler (GCC 14 or newer, Clang or MSVC), talcite, and
-the development files of libarchive (`find_package(LibArchive)`; on Windows vcpkg's `libarchive`
-with the static triplet `x64-windows-static`).
+for the adapters built the development files of libarchive (`find_package(LibArchive)`) and the
+headers of libheif (`libheif-dev`, `libheif-devel`); on Windows vcpkg's `libarchive` and `libheif`
+(its features `libde265` and `dav1d`, without the default ones) with the static triplet
+`x64-windows-static`.
 
 talcite is expected in a sibling directory (`../talcite`); another location is given with
 `-DTALCITE_DIR=...`. When the including project has already added talcite, its targets are reused.
 
 ```sh
-cmake -S . -B build -DADAPTERS_LIBARCHIVE=ON -DADAPTERS_TESTS=ON
+cmake -S . -B build -DADAPTERS_LIBARCHIVE=ON -DADAPTERS_LIBHEIF=ON -DADAPTERS_TESTS=ON
 cmake --build build
 ./build/test/talcite-adapters-test
 ```
